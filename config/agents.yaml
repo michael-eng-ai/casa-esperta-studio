@@ -1,0 +1,52 @@
+# Agentes locais (espelham os bots da plataforma). Todo modelo e um id do LiteLLM.
+# ${VAR:-default} le do .env, entao da pra trocar modelo sem editar este arquivo.
+#
+# REGRA (checada no inicio): o revisor precisa ser de OUTRO provedor que o roteirista
+# (openrouter/anthropic/... conta como anthropic).
+#
+# Roteamento de custo: tier "draft" usa o modelo barato; tier "final" usa o forte so na versao
+# que vai para a sua aprovacao. Se o orcamento do canal passar de settings.downgrade_at_ratio,
+# o gateway troca o final pelo draft automaticamente (e registra isso no ledger).
+
+models:
+  draft: "${DRAFT_MODEL:-gemini/gemini-flash-latest}"
+  final: "${FINAL_MODEL:-anthropic/claude-sonnet-5-5}"
+  reviewer: "${REVIEWER_MODEL:-openai/gpt-6.2-sol}"
+
+agents:
+  garimpo:
+    title: "Garimpo (planejador de temas)"
+    description: "Sugere temas de curiosidade ligados a produtos que podemos vender no futuro, por pilar."
+    model: "${GARIMPO_MODEL:-gemini/gemini-flash-latest}"
+    max_tokens: 1200
+    budget: {daily_usd: 0.50, monthly_usd: 5.0}
+  lina:
+    title: "Lina (roteirista)"
+    description: "Escreve o roteiro no padrao 0-2s gancho, demonstracao, prova, CTA, no estilo de cada canal."
+    draft_model: "${LINA_DRAFT_MODEL:-gemini/gemini-flash-latest}"
+    final_model: "${LINA_FINAL_MODEL:-anthropic/claude-sonnet-5-5}"
+    reviewer: "${LINA_REVIEWER:-openai/gpt-6.2-sol}"
+    max_tokens: 1500
+    budget: {daily_usd: 2.0, monthly_usd: 20.0}
+  visual:
+    title: "Diretor visual"
+    description: "Transforma o roteiro em prompts de quadro (imagem) por corte, respeitando 9:16 e zonas seguras."
+    model: "${VISUAL_MODEL:-gemini/gemini-flash-latest}"
+    max_tokens: 1200
+    budget: {daily_usd: 1.0, monthly_usd: 8.0}
+  revisor:
+    title: "Revisor (outro provedor)"
+    description: "Confere fatos, fidelidade ao produto real e regras de conformidade antes de ir para voce."
+    model: "${REVIEWER_MODEL:-openai/gpt-6.2-sol}"
+    max_tokens: 800
+    budget: {daily_usd: 1.0, monthly_usd: 10.0}
+  produtor:
+    title: "Produtor"
+    description: "Gera imagens e videos no fal.ai, narracao, monta no ffmpeg com legenda e selo de IA."
+    budget: {daily_usd: 8.0, monthly_usd: 60.0}
+  nexo:
+    title: "Nexo (metricas)"
+    description: "Importa exportacoes do TikTok Studio e do TikTok Shop, compara formatos e decide cortar/escalar."
+    model: "${NEXO_MODEL:-gemini/gemini-flash-latest}"
+    max_tokens: 1000
+    budget: {daily_usd: 0.30, monthly_usd: 3.0}

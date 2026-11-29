@@ -1,0 +1,17 @@
+# Governanca de gastos (US$). Valores de canal/agente ficam em channels.yaml e agents.yaml;
+# aqui ficam os limites globais e as regras.
+settings:
+  soft_alert_ratio: 0.80     # alerta suave (registrado e mostrado) ao chegar em 80% de qualquer limite
+  downgrade_at_ratio: 0.60   # acima disso, chamadas "final" usam o modelo "draft"
+  hard_block: true           # true = bloqueia a chamada que estouraria o limite
+  cache_llm: true            # cache local de prompts identicos (custo zero na repeticao)
+
+global:
+  daily_usd: 12.0
+  monthly_usd: 100.0         # teto total do estudio (LLM + geracao), sem contar a plataforma
+
+# Gastos da plataforma de agentes na nuvem (Grok Bot) entram so por registro manual/CSV
+# (nao existe API para puxar automaticamente). Teto informativo para o painel:
+platform:
+  monthly_usd: 40.0
+  agents: ["Grok Bot (principal)", "Lina Conteudo", "Todd", "Sofia", "Clara", "Nexo Metricas", "Garimpo"]

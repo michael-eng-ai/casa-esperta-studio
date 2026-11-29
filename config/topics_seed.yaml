@@ -1,0 +1,23 @@
+# 20 ideias iniciais (plano "Casa Esperta", 29/11/2026). Garimpo usa como fila inicial e sugere novas.
+# future_product = produto que podera receber link na Fase 2 (nada e vendido na Fase 1).
+topics:
+  - {title: "Por que o rejunte escurece (e o que tira de verdade)", pillar: limpeza, future_product: "Escova eletrica 9 em 1"}
+  - {title: "Para de esfregar o box assim", pillar: limpeza, future_product: "Escova eletrica 9 em 1"}
+  - {title: "Quanta sujeira sai de uma calcada 'limpa'?", pillar: limpeza, future_product: "Lavadora de alta pressao"}
+  - {title: "Pressao demais estraga o piso? A fisica da lavadora", pillar: limpeza, future_product: "Lavadora de alta pressao"}
+  - {title: "O truque de quem mora em apartamento pequeno: pensar na vertical", pillar: organizacao, future_product: "Estante de aco"}
+  - {title: "Quanto peso uma prateleira de aco aguenta?", pillar: organizacao, future_product: "Estante de aco"}
+  - {title: "POV: voce descobriu como organizar a area de servico em 10 s", pillar: organizacao, future_product: "Estante de aco"}
+  - {title: "Pincel, rolo ou pistola: qual pinta mais rapido?", pillar: diy_ferramentas, future_product: "Pulverizador HVLP"}
+  - {title: "Por que a tinta escorre na parede (e como evitar)", pillar: diy_ferramentas, future_product: "Pulverizador HVLP"}
+  - {title: "A chave que mecanico ama: como funciona a catraca", pillar: diy_ferramentas, future_product: "Jogo de chaves com catraca"}
+  - {title: "Watts de caixa de som: o numero que te enganam", pillar: tech_de_casa, future_product: "Caixa de som 80W"}
+  - {title: "O que e IPX6 e por que importa na praia", pillar: tech_de_casa, future_product: "Caixa de som 80W"}
+  - {title: "Lumens de projetor explicado em 20 s", pillar: tech_de_casa, future_product: "Projetor"}
+  - {title: "Projetor ou TV no quarto? A conta que ninguem faz", pillar: tech_de_casa, future_product: "Projetor"}
+  - {title: "Smartwatch barato ou caro: o que muda de verdade (sem promessa de saude)", pillar: tech_de_casa, future_product: "Smartwatch"}
+  - {title: "Como o relogio sabe onde voce esta: GPS em 20 s", pillar: tech_de_casa, future_product: "Smartwatch"}
+  - {title: "Por que bartender defuma o drink? A ciencia da fumaca", pillar: receber_e_bar, future_product: "Defumador de drinks"}
+  - {title: "Carvalho, cereja ou macieira: que sabor cada madeira da", pillar: receber_e_bar, future_product: "Defumador e lascas"}
+  - {title: "O presente pra quem ja tem de tudo: 3 ideias de bar em casa", pillar: receber_e_bar, future_product: "Defumador de drinks"}
+  - {title: "Ventilador ou climatizador: qual refresca mais?", pillar: conforto_verao, future_product: "Ventilador de coluna"}

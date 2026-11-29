@@ -1,0 +1,97 @@
+# Canais do teste A/B de FORMATO. Mesmo nicho (Casa Esperta), mesmo tema, estilo e roteiro diferentes.
+# Cada tema planejado vira 1 video em CADA canal ativo (comparacao justa: mesmo assunto, formato diferente).
+#
+# handle: preencha com o @ real de cada conta depois de criar (uma conta por e-mail/telefone, regra do TikTok).
+# budget: limites em US$. hard = bloqueia a chamada; o alerta suave dispara em settings.soft_alert_ratio (80%).
+# models: ids do fal.ai (confira em https://fal.ai/models) e chave da tabela config/prices.yaml.
+
+niche: "Casa Esperta"
+pillars:
+  - limpeza
+  - organizacao
+  - diy_ferramentas
+  - tech_de_casa
+  - receber_e_bar
+  - conforto_verao
+
+phase: 1            # 1 = crescer sem link (CTA "segue pra parte 2"); 2 = com link do produto (carrinho laranja)
+
+channels:
+  apresentadora:
+    enabled: true
+    handle: "@casaesperta.ana"          # placeholder
+    style: "Apresentadora de IA falando para a camera (talking-head), tom de amiga que explica. Produto real aparece em uso nos cortes."
+    ai_label: "Apresentadora gerada por IA"
+    voice: native                        # o modelo de video ja gera a fala (ex.: Gemini Omni / Grok Imagine com audio)
+    shots: [{kind: presenter, seconds: 8}, {kind: product_broll, seconds: 5}, {kind: product_broll, seconds: 5}, {kind: cta_card, seconds: 3}]
+    script_template: |
+      0-2s GANCHO falado olhando pra camera, com o produto ja em uso no fundo.
+      2-10s EXPLICACAO da curiosidade em 2 frases curtas.
+      10-18s PROVA verificavel (dado tecnico, detalhe do material).
+      18-21s CTA fase 1: "segue pra ver a parte 2" ou "salva pra lembrar".
+    hook_bank:
+      - "Para de fazer {x} assim"
+      - "Ninguem te contou isso sobre {x}"
+      - "Eu nao sabia que precisava disso ate ver..."
+    cadence: {posts_per_day: 1, times: ["12:00"]}
+    models: {image: nano-banana, video: grok-imagine, tts: none}
+    budget: {daily_usd: 3.0, monthly_usd: 25.0}
+
+  maos_macro:
+    enabled: true
+    handle: "@casaesperta.maos"
+    style: "Sem rosto: maos + produto em close macro, ASMR, texto grande na tela, uma ideia por vez. Sem narracao."
+    ai_label: "Conteúdo gerado por IA"
+    voice: none
+    shots: [{kind: hands_macro, seconds: 4}, {kind: hands_macro, seconds: 4}, {kind: hands_macro, seconds: 4}, {kind: cta_card, seconds: 3}]
+    script_template: |
+      0-2s GANCHO em texto na tela sobre a cena do problema.
+      2-10s DEMONSTRACAO em 2-3 cortes macro, texto curto em cada corte.
+      10-12s RESULTADO/antes-e-depois.
+      12-15s CTA em texto: "salva pra lembrar" / "parte 2 amanha".
+    hook_bank:
+      - "POV: voce descobriu o jeito de {x} em 10 s"
+      - "Olha o que sai de um {x} 'limpo'"
+      - "O detalhe que muda tudo em {x}"
+    cadence: {posts_per_day: 1, times: ["19:00"]}
+    models: {image: nano-banana, video: pixverse-v6, tts: none}
+    budget: {daily_usd: 1.5, monthly_usd: 12.0}
+
+  curiosidade:
+    enabled: true
+    handle: "@casaesperta.porque"
+    style: "Narracao de curiosidade/storytelling ('por que...?'), voz em off calma, b-roll de cenario e produto real, legendas queimadas."
+    ai_label: "Conteúdo gerado por IA"
+    voice: tts
+    shots: [{kind: broll, seconds: 5}, {kind: broll, seconds: 5}, {kind: product_broll, seconds: 5}, {kind: cta_card, seconds: 3}]
+    script_template: |
+      0-2s PERGUNTA-gancho ("Por que bartender defuma o drink?").
+      2-12s HISTORIA/ciencia em 3 frases, com um dado verdadeiro e checavel.
+      12-16s VIRADA: como isso aparece na sua casa.
+      16-18s CTA: "segue que amanha tem a parte 2".
+    hook_bank:
+      - "Por que {x}?"
+      - "A ciencia por tras de {x}"
+      - "O numero que te enganam em {x}"
+    cadence: {posts_per_day: 1, times: ["12:00"]}
+    models: {image: nano-banana, video: pixverse-v6, tts: elevenlabs-v4}
+    budget: {daily_usd: 2.0, monthly_usd: 15.0}
+
+  lista_3_achados:
+    enabled: true
+    handle: "@casaesperta.achados"
+    style: "Lista rapida '3 achados/3 truques' com cortes a cada 1,5-2 s, numeros grandes na tela, ritmo alto, narracao curta."
+    ai_label: "Conteúdo gerado por IA"
+    voice: tts
+    shots: [{kind: list_item, seconds: 3}, {kind: list_item, seconds: 4}, {kind: list_item, seconds: 4}, {kind: list_item, seconds: 4}, {kind: cta_card, seconds: 3}]
+    script_template: |
+      0-2s GANCHO numerado ("3 truques de {pilar} que ninguem usa").
+      2-14s ITENS 1, 2 e 3 (um corte cada, texto grande com o numero).
+      14-17s CTA: "salva e segue pra parte 2".
+    hook_bank:
+      - "3 achados de {x} que parecem mentira"
+      - "3 erros que todo mundo comete com {x}"
+      - "O presente pra quem ja tem de tudo: 3 ideias"
+    cadence: {posts_per_day: 1, times: ["19:00"]}
+    models: {image: nano-banana, video: pixverse-v6, tts: elevenlabs-v4}
+    budget: {daily_usd: 2.0, monthly_usd: 15.0}

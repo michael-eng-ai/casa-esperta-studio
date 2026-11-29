@@ -1,0 +1,13 @@
+# OPCIONAL. O jeito recomendado e sem Docker (./install.sh). Isto e so para quem preferir container.
+services:
+  studio:
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    working_dir: /app
+    volumes: [".:/app"]
+    env_file: [.env]
+    environment:
+      UV_PROJECT_ENVIRONMENT: /opt/venv
+    ports: ["8501:8501"]
+    command: >
+      sh -c "apt-get update -qq && apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null &&
+             uv sync && uv run studio dashboard --host 0.0.0.0"

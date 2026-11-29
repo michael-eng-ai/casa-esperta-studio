@@ -1,0 +1,281 @@
+"""Orchestrator: topic queue -> per-channel A/B videos -> script -> review -> frames -> [GATE 1: frame
+approval] -> video + voice -> assembly -> [GATE 2: final approval] -> ready-to-post folder.
+
+The studio NEVER posts to TikTok: it writes output/ready/<channel>/<video_id>/ for you to post by hand."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import db, prompts
+from .assemble import assemble, build_segment
+from .compliance import caption_with_disclosure, check_script
+from .config import Settings
+from .gateway import BudgetExceeded, Gateway
+from .media import generate_image, generate_tts, generate_video
+from .pricing import GENERATED_KINDS, estimate_video
+
+# video status machine
+PLANNED, SCRIPTED, NEEDS_FIX = "planned", "scripted", "needs_fix"
+AWAIT_FRAMES, FRAMES_OK, AWAIT_FINAL, READY, REJECTED = (
+    "awaiting_frame_approval", "frames_approved", "awaiting_final_approval", "ready_to_post", "rejected")
+
+
+def parse_json(text: str) -> dict:
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("resposta do modelo sem JSON")
+    return json.loads(text[start : end + 1])
+
+
+@dataclass
+class Studio:
+    s: Settings
+    con: sqlite3.Connection
+    gw: Gateway
+    log: list[str] = field(default_factory=list)
+
+    def say(self, msg: str) -> None:
+        self.log.append(msg)
+
+    # ------------------------------------------------------------------ plan
+    def plan(self, n: int = 1, pillar: str | None = None, new: bool = False) -> list[str]:
+        """Take n topics (seed first, then Garimpo LLM) and create 1 video per active channel for each."""
+        topics: list[int] = []
+        if not new:
+            for t in self.s.topics_seed:
+                if len(topics) >= n:
+                    break
+                if pillar and t["pillar"] != pillar:
+                    continue
+                exists = db.one(self.con, "SELECT id FROM topics WHERE title=?", (t["title"],))
+                if exists:
+                    continue
+                cur = self.con.execute(
+                    "INSERT INTO topics(title,pillar,future_product,status,source,created_ts) VALUES (?,?,?,?,?,?)",
+                    (t["title"], t["pillar"], t.get("future_product"), "queued", "seed", _ts()))
+                topics.append(cur.lastrowid)
+        if len(topics) < n:
+            pil = pillar or self.s.pillars[len(topics) % len(self.s.pillars)]
+            used = [r["title"] for r in db.rows(self.con, "SELECT title FROM topics")]
+            reply = self.gw.complete("garimpo", prompts.GARIMPO,
+                                     f"PILAR: {pil}\nQUANTIDADE: {n - len(topics)}\nJA USADOS: {used[-30:]}")
+            for t in parse_json(reply).get("topics", [])[: n - len(topics)]:
+                cur = self.con.execute(
+                    "INSERT OR IGNORE INTO topics(title,pillar,future_product,angle,status,source,created_ts)"
+                    " VALUES (?,?,?,?,?,?,?)",
+                    (t["title"], t.get("pillar", pil), t.get("future_product"), t.get("angle"), "queued", "garimpo", _ts()))
+                if cur.lastrowid:
+                    topics.append(cur.lastrowid)
+        vids = []
+        for tid in topics:
+            for ch in self.s.active_channels:
+                vid = f"v{tid:03d}-{ch}"
+                self.con.execute("INSERT OR IGNORE INTO videos(id,topic_id,channel,status,created_ts,updated_ts)"
+                                 " VALUES (?,?,?,?,?,?)", (vid, tid, ch, PLANNED, _ts(), _ts()))
+                vids.append(vid)
+        self.con.commit()
+        self.say(f"{len(topics)} tema(s) na fila -> {len(vids)} video(s) (1 por canal ativo, teste A/B).")
+        return vids
+
+    # ------------------------------------------------------------------ helpers
+    def video(self, vid: str) -> dict:
+        v = db.rows(self.con, "SELECT v.*, t.title, t.pillar, t.future_product FROM videos v "
+                              "JOIN topics t ON t.id=v.topic_id WHERE v.id=?", (vid,))
+        if not v:
+            raise KeyError(f"video {vid} nao existe")
+        return v[0]
+
+    def _set(self, vid: str, **cols) -> None:
+        cols["updated_ts"] = _ts()
+        sets = ",".join(f"{k}=?" for k in cols)
+        self.con.execute(f"UPDATE videos SET {sets} WHERE id=?", (*cols.values(), vid))
+        self.con.commit()
+
+    def vdir(self, vid: str) -> Path:
+        d = self.s.output_dir / "videos" / vid
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def queue(self, channel: str | None, statuses: tuple[str, ...], limit: int | None) -> list[dict]:
+        sql = f"SELECT id FROM videos WHERE status IN ({','.join('?' * len(statuses))})"
+        params: list = list(statuses)
+        if channel:
+            sql += " AND channel=?"
+            params.append(channel)
+        sql += " ORDER BY topic_id, channel"
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        return [self.video(r["id"]) for r in db.rows(self.con, sql, tuple(params))]
+
+    # ------------------------------------------------------------------ preflight
+    def preflight(self, channel: str | None = None, limit: int | None = None) -> dict:
+        vids = self.queue(channel, (PLANNED, SCRIPTED, NEEDS_FIX, FRAMES_OK), limit)
+        per = [dict(estimate_video(self.s, v["channel"]), video_id=v["id"], status=v["status"]) for v in vids]
+        total = round(sum(p["total_usd"] for p in per), 4)
+        remaining = {}
+        for ch in {p["channel"] for p in per}:
+            lims = self.gw.limits(ch, None)
+            remaining[ch] = {f"{sc}:{k}:{per_}": round(cap - self.gw.burn(sc, k, per_), 4)
+                             for sc, k, per_, cap in lims}
+        return {"videos": per, "total_usd": total, "total_brl": round(total * self.s.fx, 2), "remaining_usd": remaining}
+
+    # ------------------------------------------------------------------ produce
+    def produce(self, channel: str | None = None, limit: int | None = None) -> list[str]:
+        """Advance every eligible video until it hits a human gate. Returns touched video ids."""
+        touched, capped = [], set()
+        for v in self.queue(channel, (PLANNED, NEEDS_FIX, SCRIPTED, FRAMES_OK), limit):
+            if v["channel"] in capped:
+                continue
+            try:
+                if v["status"] in (PLANNED, NEEDS_FIX):
+                    self.write_script(v)
+                    v = self.video(v["id"])
+                if v["status"] == SCRIPTED:
+                    self.make_frames(v)
+                elif v["status"] == FRAMES_OK:
+                    self.make_video(v)
+                touched.append(v["id"])
+            except BudgetExceeded as e:
+                self.say(f"{v['id']}: {e}")
+                if " de channel " in str(e):
+                    capped.add(v["channel"])  # this channel stops; the other channels keep their own budgets
+                else:
+                    break  # global or agent cap: stop the whole batch
+        return touched
+
+    def write_script(self, v: dict) -> None:
+        ch = self.s.channels[v["channel"]]
+        n_shots = len(ch["shots"])
+        user = (f"TEMA: {v['title']}\nPILAR: {v['pillar']}\nPRODUTO_FUTURO: {v['future_product']}\n"
+                f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nMODELO_DE_ROTEIRO:\n{ch['script_template']}\n"
+                f"GANCHOS_DO_CANAL: {ch.get('hook_bank')}\nCORTES: {n_shots}\nFASE: {self.s.phase}")
+        draft = parse_json(self.gw.complete("lina", prompts.LINA, user, channel=v["channel"],
+                                            video_id=v["id"], tier="draft"))
+        issues = check_script(draft, self.s.phase)
+        review = parse_json(self.gw.complete(
+            "revisor", prompts.REVISOR,
+            f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nROTEIRO:\n{json.dumps(draft, ensure_ascii=False)}\n"
+            f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review"))
+        # final polish with the stronger model only now (routing policy), using reviewer + rule feedback
+        final_user = (user + f"\nRASCUNHO:\n{json.dumps(draft, ensure_ascii=False)}\n"
+                      f"REVISAO: {json.dumps(review, ensure_ascii=False)}\nREGRAS_VIOLADAS: {issues}\n"
+                      "Entregue a versao final corrigida.")
+        final = parse_json(self.gw.complete("lina", prompts.LINA, final_user, channel=v["channel"],
+                                            video_id=v["id"], tier="final"))
+        final_issues = check_script(final, self.s.phase)
+        status = NEEDS_FIX if final_issues else SCRIPTED
+        self._set(v["id"], script_json=db.jdump(final), status=status,
+                  review_json=db.jdump({"reviewer": review, "rule_issues_draft": issues, "rule_issues_final": final_issues}),
+                  post_title=final.get("caption", v["title"])[:120])
+        self.say(f"{v['id']}: roteiro {'com problemas: ' + '; '.join(final_issues) if final_issues else 'ok'}")
+
+    def make_frames(self, v: dict) -> None:
+        ch = self.s.channels[v["channel"]]
+        script = db.jload(v["script_json"], {})
+        shots = ch["shots"]
+        reply = parse_json(self.gw.complete(
+            "visual", prompts.VISUAL,
+            f"TEMA: {v['title']}\nPILAR: {v['pillar']}\nCANAL: {v['channel']}\nESTILO: {ch['style']}\n"
+            f"CORTES: {len(shots)}\nTIPOS: {[s['kind'] for s in shots]}\nROTEIRO: {json.dumps(script, ensure_ascii=False)}",
+            channel=v["channel"], video_id=v["id"]))
+        prompts_by_shot = {int(f.get("shot", i)): f["prompt"] for i, f in enumerate(reply.get("frames", []))}
+        d = self.vdir(v["id"]) / "frames"
+        d.mkdir(exist_ok=True)
+        frames = []
+        for i, shot in enumerate(shots):
+            if shot["kind"] not in GENERATED_KINDS:
+                frames.append({"shot": i, "kind": shot["kind"], "file": None, "prompt": None})
+                continue
+            prompt = prompts_by_shot.get(i, f"{v['title']}, cena {i + 1}, 9:16")
+            out = d / f"shot{i:02d}.png"
+            generate_image(self.gw, v["channel"], ch["models"]["image"], prompt, out, v["id"],
+                           label=f"{v['channel']} corte {i + 1} ({shot['kind']})")
+            frames.append({"shot": i, "kind": shot["kind"], "file": str(out), "prompt": prompt})
+        self._set(v["id"], frames_json=db.jdump(frames), status=AWAIT_FRAMES)
+        self.say(f"{v['id']}: quadros prontos em {d} -> aprove com: studio approve {v['id']} --gate frames")
+
+    def make_video(self, v: dict) -> None:
+        ch = self.s.channels[v["channel"]]
+        script = db.jload(v["script_json"], {})
+        frames = db.jload(v["frames_json"], [])
+        beats = script.get("beats", [])
+        d = self.vdir(v["id"])
+        tmp = Path(tempfile.mkdtemp(prefix="seg_"))
+        segs = []
+        tts_model = ch.get("models", {}).get("tts", "none") if ch.get("voice") == "tts" else "none"
+        for i, shot in enumerate(ch["shots"]):
+            beat = beats[min(i, len(beats) - 1)] if beats else {}
+            clip = None
+            fr = frames[i] if i < len(frames) else {}
+            if fr.get("file"):
+                clip = generate_video(self.gw, v["channel"], ch["models"]["video"], Path(fr["file"]),
+                                      fr["prompt"], float(shot["seconds"]), d / f"clip{i:02d}.mp4", v["id"])
+            voice = None
+            if beat.get("line") and tts_model != "none":
+                voice = generate_tts(self.gw, v["channel"], tts_model, beat["line"], d / f"vo{i:02d}.mp3", v["id"])
+            segs.append(build_segment(shot, beat, clip, voice, tmp / f"seg{i:02d}.mp4", tmp,
+                                      native_audio=ch.get("voice") == "native"))
+        final = assemble(segs, ch["ai_label"], d / "final.mp4")
+        files = {"final": str(final)}
+        self._set(v["id"], files_json=db.jdump(files), status=AWAIT_FINAL)
+        self.say(f"{v['id']}: video pronto {final} -> aprove com: studio approve {v['id']} --gate final")
+
+    # ------------------------------------------------------------------ approvals
+    def approve(self, vid: str, gate: str, approve: bool = True, note: str = "") -> str:
+        v = self.video(vid)
+        expected = {"frames": AWAIT_FRAMES, "final": AWAIT_FINAL}[gate]
+        if v["status"] != expected:
+            raise ValueError(f"{vid} esta em '{v['status']}', nao em '{expected}'")
+        self.con.execute("INSERT INTO approvals(video_id,gate,decision,note,ts) VALUES (?,?,?,?,?)",
+                         (vid, gate, "approved" if approve else "rejected", note, _ts()))
+        if gate == "frames":
+            # rejected frames go back to SCRIPTED: next `produce` regenerates them (costs again)
+            self._set(vid, status=FRAMES_OK if approve else SCRIPTED, notes=note)
+            return FRAMES_OK if approve else SCRIPTED
+        if not approve:
+            self._set(vid, status=REJECTED, notes=note)
+            return REJECTED
+        self.export_ready(self.video(vid))
+        return READY
+
+    def export_ready(self, v: dict) -> Path:
+        ch = self.s.channels[v["channel"]]
+        script = db.jload(v["script_json"], {})
+        files = db.jload(v["files_json"], {})
+        out = self.s.output_dir / "ready" / v["channel"] / v["id"]
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(files["final"], out / "video.mp4")
+        (out / "caption.txt").write_text(caption_with_disclosure(script, ch["ai_label"]), encoding="utf-8")
+        (out / "checklist.md").write_text(CHECKLIST.format(handle=ch.get("handle", v["channel"]), vid=v["id"],
+                                                           title=v["title"]), encoding="utf-8")
+        self._set(v["id"], status=READY)
+        self.say(f"{v['id']}: pronto para postar em {out}")
+        return out
+
+
+CHECKLIST = """# Checklist antes de postar ({vid}) na conta {handle}
+
+Tema: {title}
+
+O estudio NAO posta sozinho. Poste pelo app do TikTok e marque cada item:
+
+- [ ] Ativei o rotulo "Conteudo gerado por IA" do TikTok (Mais opcoes > Rotulo de conteudo de IA)
+- [ ] O selo de IA aparece na tela desde o 1o segundo
+- [ ] O produto mostrado e o produto real (mesmo tamanho, cor, funcoes); nada de produto inventado por IA
+- [ ] Sem depoimento/unboxing inventado, sem escassez ou numero de vendas falso, sem promessa de saude
+- [ ] Nenhuma bebida alcoolica aparece (drink sem alcool)
+- [ ] Musica escolhida da Biblioteca de Musica Comercial do TikTok, baixa, por baixo da voz
+- [ ] Fase 1: sem link de produto; CTA "segue pra parte 2" / "salva pra lembrar"
+- [ ] Postei na conta certa ({handle}) e anotei o titulo para casar com a exportacao do TikTok Studio
+"""
+
+
+def _ts() -> str:
+    return db.now().isoformat(timespec="seconds")
