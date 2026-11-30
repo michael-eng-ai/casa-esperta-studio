@@ -218,22 +218,40 @@ class Studio:
         segs = []
         vroutes = ch["routes"]["video"]
         tts_route = ch["routes"].get("tts") if ch.get("voice") == "tts" else None
+        # Per-shot progress is saved as soon as a clip or voice-over exists, so a run that dies later
+        # (ffmpeg error, budget block, Ctrl+C) resumes from here instead of paying for them again.
+        progress: dict[str, dict] = (db.jload(v["files_json"], {}) or {}).get("shots", {})
         for i, shot in enumerate(ch["shots"]):
             beat = beats[min(i, len(beats) - 1)] if beats else {}
             clip, native = None, False
             fr = frames[i] if i < len(frames) else {}
+            done = progress.get(str(i), {})
             if fr.get("file"):
-                route = vroutes.get(shot["kind"]) or vroutes["default"]
-                clip, native = generate_video(self.gw, v["channel"], route, Path(fr["file"]), fr["prompt"],
-                                              float(shot["seconds"]), d / f"clip{i:02d}.mp4", v["id"], variant=i)
+                frame_stamp = Path(fr["file"]).stat().st_mtime_ns
+                clip = _existing(done.get("clip")) if done.get("frame_stamp") == frame_stamp else None
+                native = bool(done.get("native")) if clip else False
+                if clip is None:
+                    route = vroutes.get(shot["kind"]) or vroutes["default"]
+                    clip, native = generate_video(self.gw, v["channel"], route, Path(fr["file"]), fr["prompt"],
+                                                  float(shot["seconds"]), d / f"clip{i:02d}.mp4", v["id"], variant=i)
+                    done = {"clip": str(clip), "native": native, "frame_stamp": frame_stamp}
+                    self._save_shot(v["id"], progress, i, done)
             voice = None
             if beat.get("line") and tts_route and not native:
-                voice = generate_tts(self.gw, v["channel"], tts_route, beat["line"], d / f"vo{i:02d}.wav", v["id"])
+                voice = _existing(done.get("voice")) if done.get("line") == beat["line"] else None
+                if voice is None:
+                    voice = generate_tts(self.gw, v["channel"], tts_route, beat["line"], d / f"vo{i:02d}.wav", v["id"])
+                    done = {**done, "voice": str(voice), "line": beat["line"]}
+                    self._save_shot(v["id"], progress, i, done)
             segs.append(build_segment(shot, beat, clip, voice, tmp / f"seg{i:02d}.mp4", tmp, native_audio=native))
         final = assemble(segs, ch["ai_label"], d / "final.mp4")
-        files = {"final": str(final)}
+        files = {"final": str(final), "shots": progress}
         self._set(v["id"], files_json=db.jdump(files), status=AWAIT_FINAL)
         self.say(f"{v['id']}: video pronto {final} -> aprove com: studio approve {v['id']} --gate final")
+
+    def _save_shot(self, vid: str, progress: dict[str, dict], shot: int, done: dict) -> None:
+        progress[str(shot)] = done
+        self._set(vid, files_json=db.jdump({"shots": progress}))
 
     # ------------------------------------------------------------------ approvals
     def approve(self, vid: str, gate: str, approve: bool = True, note: str = "") -> str:
@@ -283,6 +301,14 @@ O estudio NAO posta sozinho. Poste pelo app do TikTok e marque cada item:
 - [ ] Fase 1: sem link de produto; CTA "segue pra parte 2" / "salva pra lembrar"
 - [ ] Postei na conta certa ({handle}) e anotei o titulo para casar com a exportacao do TikTok Studio
 """
+
+
+def _existing(path: str | None) -> Path | None:
+    """A recorded artifact is only reusable while its file is still on disk and not empty."""
+    if not path:
+        return None
+    found = Path(path)
+    return found if found.is_file() and found.stat().st_size > 0 else None
 
 
 def _ts() -> str:
