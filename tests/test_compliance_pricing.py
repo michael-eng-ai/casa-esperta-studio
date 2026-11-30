@@ -25,7 +25,14 @@ def test_caption_always_has_ai_disclosure():
 
 
 def test_preflight_estimates(settings):
-    a = estimate_video(settings, "apresentadora")
-    m = estimate_video(settings, "maos_macro")
-    assert a["total_usd"] > m["total_usd"] > 0
+    from casa_studio import db
+    from casa_studio.gateway import Gateway
+
+    gw = Gateway(settings, db.connect(settings.db_path))
+    a = estimate_video(settings, "apresentadora", gw)
+    m = estimate_video(settings, "maos_macro", gw)
+    assert a["total_usd"] > 0.5                       # Gemini Omni 720p presenter shot (paid)
+    assert m["total_usd"] == 0                        # stills/FLUX free + ken-burns + free TTS + free LLM tiers
+    assert m["paid_fallback_usd"] > 0                 # what it would cost once every free quota is gone
     assert a["total_brl"] == round(a["total_usd"] * settings.fx, 2)
+    assert a["providers"]["video"] == "gemini-omni-720p" and m["providers"]["video"] == "ken-burns"

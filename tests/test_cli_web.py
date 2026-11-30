@@ -10,7 +10,7 @@ runner = CliRunner()
 def test_cli_check_plan_dry_run(settings):
     r = runner.invoke(app, ["--mock", "check-config"])
     assert r.exit_code == 0, r.output
-    assert "anthropic vs openai" in r.output
+    assert "Rota text_review" in r.output and "Revisao cruzada" in r.output
     r = runner.invoke(app, ["--mock", "plan", "--n", "1"])
     assert r.exit_code == 0 and "v001-apresentadora" in r.output
     r = runner.invoke(app, ["--mock", "produce", "--channel", "maos_macro", "--dry-run"])

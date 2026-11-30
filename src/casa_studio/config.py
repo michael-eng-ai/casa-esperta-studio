@@ -59,12 +59,24 @@ class Settings:
     agents: dict
     budgets: dict
     prices: dict
+    providers: dict
     topics_seed: list
     niche: str = "Casa Esperta"
     phase: int = 1
     pillars: list = field(default_factory=list)
-    models: dict = field(default_factory=dict)
     mock: bool = False
+
+    def candidate(self, key: str) -> dict:
+        """Catalog entry (config/prices.yaml) by key, with its kind and key attached."""
+        for kind in ("llm", "image", "video", "tts"):
+            if key in self.prices.get(kind, {}):
+                return {**self.prices[kind][key], "key": key, "kind": kind}
+        raise KeyError(f"'{key}' nao esta em config/prices.yaml")
+
+    def route(self, name: str) -> list[dict]:
+        if name not in self.providers.get("routes", {}):
+            raise KeyError(f"rota '{name}' nao existe em config/providers.yaml")
+        return [self.candidate(k) for k in self.providers["routes"][name]]
 
     @property
     def fx(self) -> float:
@@ -93,7 +105,7 @@ def load_settings(mock: bool | None = None, config_dir: Path | None = None) -> S
     s = Settings(
         channels=ch.get("channels", {}),
         agents=ag.get("agents", {}),
-        models=ag.get("models", {}),
+        providers=read_yaml("providers.yaml", config_dir),
         budgets=read_yaml("budgets.yaml", config_dir),
         prices=read_yaml("prices.yaml", config_dir),
         topics_seed=read_yaml("topics_seed.yaml", config_dir).get("topics", []),
@@ -115,18 +127,33 @@ def validate(s: Settings) -> list[str]:
     errors, warnings = [], []
     if not 2 <= len(s.active_channels) <= 6:
         warnings.append(f"{len(s.active_channels)} canais ativos; o teste A/B foi pensado para 3 ou 4.")
+    routes = s.providers.get("routes", {})
+    for rname, keys in routes.items():
+        for k in keys:
+            try:
+                s.candidate(k)
+            except KeyError as e:
+                errors.append(f"rota {rname}: {e}")
+    for name, a in s.agents.items():
+        for key in ("route", "draft_route", "final_route", "review_route"):
+            if a.get(key) and a[key] not in routes:
+                errors.append(f"agente {name}: {key}='{a[key]}' nao existe em providers.yaml")
     lina = s.agents.get("lina", {})
-    for key in ("draft_model", "final_model"):
-        m = lina.get(key)
-        if m and lina.get("reviewer") and provider_of(m) == provider_of(lina["reviewer"]):
-            errors.append(f"lina.{key}={m} e lina.reviewer={lina['reviewer']} sao do mesmo provedor: "
-                          "a revisao cruzada exige provedores diferentes.")
+    if not errors and lina.get("draft_route") and lina.get("review_route"):
+        review_fams = {s.candidate(k).get("family") for k in routes[lina["review_route"]]}
+        for k in routes[lina["draft_route"]]:
+            fam = s.candidate(k).get("family")
+            if not review_fams - {fam}:
+                errors.append(f"revisao cruzada impossivel: todo candidato de '{lina['review_route']}' e da familia "
+                              f"'{fam}', a mesma do rascunho '{k}'. Inclua um revisor de outro fabricante.")
     for name, ch in s.channels.items():
-        img, vid = ch.get("models", {}).get("image"), ch.get("models", {}).get("video")
-        if img and img not in s.prices.get("image", {}):
-            errors.append(f"canal {name}: imagem '{img}' nao esta em prices.yaml")
-        if vid and vid not in s.prices.get("video_per_second", {}):
-            errors.append(f"canal {name}: video '{vid}' nao esta em prices.yaml")
+        r = ch.get("routes", {})
+        vids = r.get("video", {})
+        for rn in [r.get("image"), r.get("tts"), *(vids.values() if isinstance(vids, dict) else [vids])]:
+            if rn and rn not in routes:
+                errors.append(f"canal {name}: rota '{rn}' nao existe em providers.yaml")
+        if not r.get("image") or not vids:
+            errors.append(f"canal {name}: defina routes.image e routes.video")
         if not ch.get("ai_label"):
             errors.append(f"canal {name}: ai_label e obrigatorio (selo de IA desde o 1o segundo)")
         if "budget" not in ch:
@@ -137,5 +164,6 @@ def validate(s: Settings) -> list[str]:
 
 
 def available_keys() -> dict[str, bool]:
-    names = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "FAL_KEY"]
+    names = ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY", "DEEPSEEK_API_KEY",
+             "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
     return {n: bool(os.environ.get(n)) for n in names}

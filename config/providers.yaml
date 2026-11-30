@@ -1,0 +1,20 @@
+# ROTEAMENTO: para cada tarefa, a lista de candidatos (chaves de config/prices.yaml).
+# policy.order = free_first: gratis/local primeiro (na ordem escrita aqui), depois pagos do mais barato ao mais caro,
+# e por ultimo os marcados last_resort (ex.: silencio),
+# pula candidato sem chave no .env, em resfriamento (recebeu 429) ou com a cota gratis do dia/minuto esgotada,
+# e cai para o proximo automaticamente. Use "as_listed" para respeitar a ordem exata abaixo.
+policy:
+  order: free_first
+  cooldown_s_on_429: 65          # 429 por minuto: espera ~1 min; 429 "por dia": espera ate o reset do provedor
+  keep_order: [video_presenter]  # rotas que respeitam a ordem exata (a apresentadora usa o video pago de proposito)
+
+routes:
+  text_draft:  [gemini-3.5-flash-lite, gemini-3.1-flash-lite, glm-4.7-flash, groq-gpt-oss-120b, claude-haiku-5-5, deepseek-flash]
+  text_final:  [gemini-3.8-flash, gemini-3.5-flash-lite, glm-4.7-flash, claude-haiku-5-5, deepseek-flash, claude-sonnet-5-5]
+  # o revisor e escolhido EXCLUINDO a familia (fabricante) de quem escreveu o rascunho
+  text_review: [groq-gpt-oss-120b, glm-4.7-flash, claude-haiku-5-5, deepseek-flash, gemini-3.5-flash-lite]
+
+  image:       [local-stills, cf-flux-schnell, gemini-3.1-flash-lite-image, gemini-2.5-flash-image]
+  video_free:  [ken-burns]
+  video_presenter: [gemini-omni-720p, ken-burns]
+  tts_free:    [gemini-3.8-flash-lite-tts, edge-tts, kokoro, silence]

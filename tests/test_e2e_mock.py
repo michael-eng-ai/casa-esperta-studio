@@ -67,9 +67,29 @@ def test_channel_cap_stops_only_that_channel(settings, studio, con):
     for ch in settings.channels.values():
         for shot in ch["shots"]:
             shot["seconds"] = 1
+    settings.providers["routes"]["paid_image"] = ["gemini-2.5-flash-image"]
+    settings.channels["apresentadora"]["routes"]["image"] = "paid_image"
     settings.channels["apresentadora"]["budget"]["daily_usd"] = 0.01  # cannot even buy one frame
     studio.plan(1)
     studio.produce()
-    assert studio.video("v001-apresentadora")["status"] == "planned"           # blocked at its first paid call
+    assert studio.video("v001-apresentadora")["status"] in ("planned", "scripted")  # blocked at its first paid call
     assert studio.video("v001-maos_macro")["status"] == AWAIT_FRAMES          # other channel unaffected
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='blocked' AND channel='apresentadora'") >= 1
+
+
+def test_cheap_channels_run_at_zero_dollars(settings, studio, con, monkeypatch):
+    """STUDIO_FREE_ONLY=1: whole pipeline (plan -> frames -> video) with no paid call at all."""
+    monkeypatch.setenv("STUDIO_FREE_ONLY", "1")
+    settings.channels["apresentadora"]["enabled"] = False
+    for ch in settings.channels.values():
+        for shot in ch["shots"]:
+            shot["seconds"] = 1
+    studio.plan(1)
+    studio.produce()
+    for v in db.rows(con, "SELECT id FROM videos"):
+        studio.approve(v["id"], "frames")
+    studio.produce()
+    assert db.one(con, "SELECT COALESCE(SUM(cost_usd),0) FROM ledger") == 0
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE billing='paid'") == 0
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE kind='video' AND candidate='ken-burns'") > 0
+    assert all(r["status"] == AWAIT_FINAL for r in db.rows(con, "SELECT status FROM videos"))

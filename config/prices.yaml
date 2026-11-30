@@ -1,31 +1,170 @@
-# Tabela de precos EDITAVEL (US$). Fontes conferidas em 29/11/2026 no prototipo:
-#   fal.ai: https://fal.ai/pricing  | ElevenLabs API: https://elevenlabs.io/pricing/api
-#   Gemini Omni: https://aistudio.google.com/docs/models/gemini-omni-flash
-# Precos e ids mudam: confira preco E o fal_id exato em https://fal.ai/models antes de rodar em volume. Tokens: o LiteLLM calcula o custo quando conhece o
-# modelo; se nao conhecer, usa llm_per_million abaixo; se nao achar, usa "default" e marca price_unknown.
+# CATALOGO DE PROVEDORES E PRECOS (US$) - fonte unica de precos e cotas gratis. EDITAVEL.
+# Pesquisado em 29/11/2026 nas paginas oficiais (links em "source"). Precos e cotas mudam: confira antes de rodar em volume.
+# Regra do projeto: so o fabricante do modelo ou o host primario (sem revendedores/agregadores como fal.ai, OpenRouter).
+#
+# billing: free  = camada gratis (custo 0, mas conta na cota gratis)  | paid = cobrado | local = roda no seu Mac (US$0)
+#   O Gemini usa a MESMA chave nos dois casos: o que decide e o projeto no AI Studio. Sem faturamento = free.
+#   Com faturamento ativo, defina GEMINI_TIER=paid no .env para o FinOps cobrar certo.
+# free: limites da camada gratis que o roteador respeita (rpm, rpd, tpm, tpd, units_per_day). reset = fuso do reset diario.
+# paid: preco usado quando billing=paid e como "custo sombra" (quanto custaria) quando billing=free.
+# trains_on_free: true = na camada gratis o provedor pode usar prompts/respostas para treinar modelos.
 fx_brl_per_usd: 5.50
+retake_factor: 1.5          # estimativa: metade dos cortes gerados e refeita uma vez
 
-llm_per_million:            # US$ por 1M tokens (entrada, saida). Estimativas; ajuste.
-  default: {in: 3.0, out: 15.0}
-  gemini/gemini-flash-latest: {in: 0.30, out: 2.50}
-  anthropic/claude-sonnet-5-5: {in: 3.0, out: 15.0}
-  openai/gpt-6.2-sol: {in: 2.5, out: 10.0}
+llm:
+  gemini-3.5-flash-lite:
+    model: gemini/gemini-3.5-flash-lite
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 15, rpd: 500, tpm: 250000, reset: America/Los_Angeles}   # observado em projetos gratis (Google nao publica por modelo)
+    paid: {in: 0.30, out: 2.50}
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  gemini-3.1-flash-lite:
+    model: gemini/gemini-3.1-flash-lite
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 15, rpd: 500, tpm: 250000, reset: America/Los_Angeles}
+    paid: {in: 0.25, out: 1.50}
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  gemini-3.8-flash:
+    model: gemini/gemini-3.8-flash
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 5, rpd: 20, tpm: 250000, reset: America/Los_Angeles}
+    paid: {in: 0.75, out: 3.75}          # ate 31/12/2026; dobra para 1.50/7.50 em 01/01/2027
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  groq-gpt-oss-120b:
+    model: groq/openai/gpt-oss-120b
+    family: openai                        # modelo aberto da OpenAI servido pela Groq (host primario de pesos abertos)
+    env: [GROQ_API_KEY]
+    billing: "${GROQ_TIER:-free}"
+    free: {rpm: 30, rpd: 1000, tpm: 8000, tpd: 200000, reset: UTC}
+    paid: {in: 0.15, out: 0.60}
+    trains_on_free: false                 # nao verificado
+    source: https://console.groq.com/docs/rate-limits
+  glm-4.7-flash:
+    model: zai/glm-4.7-flash
+    family: zhipu
+    env: [ZAI_API_KEY]
+    billing: free                         # Z.ai lista GLM-4.7-Flash como Free (entrada e saida)
+    free: {rpm: 10, reset: UTC}           # limite exato aparece no console Z.ai (nao publicado); 10 rpm e conservador
+    paid: {in: 0.0, out: 0.0}
+    trains_on_free: null                  # nao verificado
+    source: https://docs.z.ai/guides/overview/pricing
+  deepseek-flash:
+    model: deepseek/deepseek-flash
+    family: deepseek
+    env: [DEEPSEEK_API_KEY]
+    billing: paid
+    paid: {in: 0.30, out: 1.20}           # pico; fora do pico (inclui fim de semana) e a metade: 0.15 / 0.60
+    source: https://api-docs.deepseek.com/quick_start/pricing/
+  claude-haiku-5-5:
+    model: anthropic/claude-haiku-5-5
+    family: anthropic
+    env: [ANTHROPIC_API_KEY]
+    billing: paid
+    paid: {in: 0.10, out: 0.50}           # prompts ate 100k tokens
+    trains_on_free: false
+    source: https://platform.claude.com/docs/en/about-claude/pricing
+  claude-sonnet-5-5:
+    model: anthropic/claude-sonnet-5-5
+    family: anthropic
+    env: [ANTHROPIC_API_KEY]
+    billing: paid
+    paid: {in: 2.00, out: 10.00}
+    source: https://platform.claude.com/docs/en/about-claude/pricing
 
-image:                      # US$ por imagem
-  nano-banana: {fal_id: "fal-ai/nano-banana", usd: 0.0398}
-  nano-banana-2: {fal_id: "fal-ai/nano-banana-2", usd: 0.08}
-  nano-banana-pro: {fal_id: "fal-ai/nano-banana-pro", usd: 0.15}
-  seedream-4.5: {fal_id: "fal-ai/bytedance/seedream/v4.5/text-to-image", usd: 0.04}
+image:                                    # unit = 1 imagem
+  local-stills:
+    adapter: local_stills                 # SUAS fotos do produto real em assets/stills/<tema ou pilar>/ (US$0, e o mais fiel)
+    family: local
+    billing: local
+    paid: {usd: 0.0}
+  cf-flux-schnell:
+    adapter: cloudflare_flux
+    model: "@cf/black-forest-labs/flux-1-schnell"
+    family: blackforestlabs
+    env: [CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN]
+    billing: "${CLOUDFLARE_TIER:-free}"
+    neurons_per_unit: 172.8               # estimativa p/ 1024x1024, 4 passos (4,8 neuronios/bloco 512 + 9,6/passo)
+    free: {units_per_day: 57, reset: UTC} # 10.000 neuronios/dia gratis / 172,8
+    paid: {usd: 0.0019}                   # US$0,011 por 1.000 neuronios
+    source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+  gemini-3.1-flash-lite-image:
+    adapter: gemini_image
+    model: gemini-3.1-flash-lite-image    # Nano Banana 2 Lite. Sem camada gratis.
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: paid
+    paid: {usd: 0.0336}                   # imagem 1K
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  gemini-2.5-flash-image:
+    adapter: gemini_image
+    model: gemini-2.5-flash-image         # Nano Banana original. Sem camada gratis.
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: paid
+    paid: {usd: 0.039}
+    source: https://ai.google.dev/gemini-api/docs/pricing
 
-video_per_second:           # US$ por segundo gerado (image-to-video)
-  pixverse-v6: {fal_id: "fal-ai/pixverse/v6/image-to-video", usd: 0.005}
-  grok-imagine: {fal_id: "xai/grok-imagine-video/image-to-video", usd: 0.05}
-  wan-3.0: {fal_id: "fal-ai/wan/v3/image-to-video", usd: 0.05}
-  kling-v3: {fal_id: "fal-ai/kling-video/v3/pro/image-to-video", usd: 0.14}
-  veo-3.1-fast: {fal_id: "fal-ai/veo3.1/fast/image-to-video", usd: 0.15}
+video:                                    # unit = 1 segundo
+  ken-burns:
+    adapter: ken_burns                    # foto parada + movimento de camera no ffmpeg (US$0)
+    family: local
+    billing: local
+    paid: {usd: 0.0}
+  gemini-omni-720p:
+    adapter: gemini_omni                  # substituto do Veo no Gemini API (Veo 3.1 preview desligado em 22/10/2026)
+    model: gemini-omni-1.2-flash
+    resolution: 720p
+    native_audio: true
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: paid                         # sem camada gratis
+    paid: {usd: 0.07}
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  gemini-omni-360p:
+    adapter: gemini_omni
+    model: gemini-omni-1.2-flash
+    resolution: 360p
+    native_audio: true
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: paid
+    paid: {usd: 0.023}
+    source: https://ai.google.dev/gemini-api/docs/pricing
 
-tts_per_1k_chars:
-  elevenlabs-v4: {fal_id: "fal-ai/elevenlabs/tts/multilingual-v2", usd: 0.08}
-  none: {fal_id: "", usd: 0.0}
-
-retake_factor: 1.5          # estimativa: metade dos cortes e refeita uma vez
+tts:                                      # unit = 1 segundo de audio
+  gemini-3.8-flash-lite-tts:
+    adapter: gemini_tts
+    model: gemini-3.8-flash-lite-tts
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 3, rpd: 15, reset: America/Los_Angeles}   # NAO verificado: Google nao publica; conservador
+    paid: {usd: 0.00015}                  # US$0,0015 por 10 s ate 31/12/2026
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
+  edge-tts:
+    adapter: edge_tts                     # voz do "Ler em voz alta" do Edge; gratis mas NAO oficial (pode parar)
+    family: microsoft
+    billing: free
+    paid: {usd: 0.0}
+  kokoro:
+    adapter: kokoro                       # modelo local Apache-2.0 com voz pt-BR (pf_dora, pm_alex); uv sync --extra kokoro
+    family: local
+    billing: local
+    paid: {usd: 0.0}
+    source: https://huggingface.co/hexgrad/Kokoro-82M
+  silence:
+    adapter: silence
+    family: local
+    billing: local
+    last_resort: true
+    paid: {usd: 0.0}

@@ -109,6 +109,10 @@ def create_app(settings: Settings) -> FastAPI:
         parts.append("<h2>Orcamentos (hoje / mes)</h2>")
         parts.append(_table(f["budget_burn"], ["scope", "key", "period", "spent_usd", "cap_usd", "ratio"],
                             {"ratio": _bar}))
+        parts.append(f"<h2>Camadas gratis (economia estimada US${f['saved_usd']:.4f})</h2>")
+        parts.append(_table(f["by_billing"], ["k", "calls", "tin", "tout", "usd", "shadow"]))
+        parts.append(_table(f["free_quota"], ["k", "rpd_used", "rpd", "tpd_used", "tpd", "units_used", "units_per_day",
+                                              "reset", "cooling", "trains_on_free"]))
         for title, key in [("Gasto por canal", "by_channel"), ("Gasto por agente", "by_agent"),
                            ("Gasto por modelo", "by_model"), ("Gasto por dia", "by_day")]:
             parts.append(f"<h2>{title}</h2>")

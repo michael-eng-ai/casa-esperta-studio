@@ -16,7 +16,7 @@ from . import db, prompts
 from .assemble import assemble, build_segment
 from .compliance import caption_with_disclosure, check_script
 from .config import Settings
-from .gateway import BudgetExceeded, Gateway
+from .gateway import BudgetExceeded, Gateway, NoProvider
 from .media import generate_image, generate_tts, generate_video
 from .pricing import GENERATED_KINDS, estimate_video
 
@@ -117,7 +117,7 @@ class Studio:
     # ------------------------------------------------------------------ preflight
     def preflight(self, channel: str | None = None, limit: int | None = None) -> dict:
         vids = self.queue(channel, (PLANNED, SCRIPTED, NEEDS_FIX, FRAMES_OK), limit)
-        per = [dict(estimate_video(self.s, v["channel"]), video_id=v["id"], status=v["status"]) for v in vids]
+        per = [dict(estimate_video(self.s, v["channel"], self.gw), video_id=v["id"], status=v["status"]) for v in vids]
         total = round(sum(p["total_usd"] for p in per), 4)
         remaining = {}
         for ch in {p["channel"] for p in per}:
@@ -148,6 +148,8 @@ class Studio:
                     capped.add(v["channel"])  # this channel stops; the other channels keep their own budgets
                 else:
                     break  # global or agent cap: stop the whole batch
+            except NoProvider as e:
+                self.say(f"{v['id']}: {e}")
         return touched
 
     def write_script(self, v: dict) -> None:
@@ -158,11 +160,15 @@ class Studio:
                 f"GANCHOS_DO_CANAL: {ch.get('hook_bank')}\nCORTES: {n_shots}\nFASE: {self.s.phase}")
         draft = parse_json(self.gw.complete("lina", prompts.LINA, user, channel=v["channel"],
                                             video_id=v["id"], tier="draft"))
+        writer_family = self.gw.last.get("family")
         issues = check_script(draft, self.s.phase)
         review = parse_json(self.gw.complete(
             "revisor", prompts.REVISOR,
             f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nROTEIRO:\n{json.dumps(draft, ensure_ascii=False)}\n"
-            f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review"))
+            f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review",
+            exclude_families={writer_family} if writer_family else None))
+        review["_reviewer"] = self.gw.last.get("key")
+        review["_writer_family"] = writer_family
         # final polish with the stronger model only now (routing policy), using reviewer + rule feedback
         final_user = (user + f"\nRASCUNHO:\n{json.dumps(draft, ensure_ascii=False)}\n"
                       f"REVISAO: {json.dumps(review, ensure_ascii=False)}\nREGRAS_VIOLADAS: {issues}\n"
@@ -195,8 +201,9 @@ class Studio:
                 continue
             prompt = prompts_by_shot.get(i, f"{v['title']}, cena {i + 1}, 9:16")
             out = d / f"shot{i:02d}.png"
-            generate_image(self.gw, v["channel"], ch["models"]["image"], prompt, out, v["id"],
-                           label=f"{v['channel']} corte {i + 1} ({shot['kind']})")
+            generate_image(self.gw, v["channel"], ch["routes"]["image"], prompt, out, v["id"],
+                           label=f"{v['channel']} corte {i + 1} ({shot['kind']})", topic_id=v["topic_id"],
+                           pillar=v["pillar"], shot=i)
             frames.append({"shot": i, "kind": shot["kind"], "file": str(out), "prompt": prompt})
         self._set(v["id"], frames_json=db.jdump(frames), status=AWAIT_FRAMES)
         self.say(f"{v['id']}: quadros prontos em {d} -> aprove com: studio approve {v['id']} --gate frames")
@@ -209,19 +216,20 @@ class Studio:
         d = self.vdir(v["id"])
         tmp = Path(tempfile.mkdtemp(prefix="seg_"))
         segs = []
-        tts_model = ch.get("models", {}).get("tts", "none") if ch.get("voice") == "tts" else "none"
+        vroutes = ch["routes"]["video"]
+        tts_route = ch["routes"].get("tts") if ch.get("voice") == "tts" else None
         for i, shot in enumerate(ch["shots"]):
             beat = beats[min(i, len(beats) - 1)] if beats else {}
-            clip = None
+            clip, native = None, False
             fr = frames[i] if i < len(frames) else {}
             if fr.get("file"):
-                clip = generate_video(self.gw, v["channel"], ch["models"]["video"], Path(fr["file"]),
-                                      fr["prompt"], float(shot["seconds"]), d / f"clip{i:02d}.mp4", v["id"])
+                route = vroutes.get(shot["kind"]) or vroutes["default"]
+                clip, native = generate_video(self.gw, v["channel"], route, Path(fr["file"]), fr["prompt"],
+                                              float(shot["seconds"]), d / f"clip{i:02d}.mp4", v["id"], variant=i)
             voice = None
-            if beat.get("line") and tts_model != "none":
-                voice = generate_tts(self.gw, v["channel"], tts_model, beat["line"], d / f"vo{i:02d}.mp3", v["id"])
-            segs.append(build_segment(shot, beat, clip, voice, tmp / f"seg{i:02d}.mp4", tmp,
-                                      native_audio=ch.get("voice") == "native"))
+            if beat.get("line") and tts_route and not native:
+                voice = generate_tts(self.gw, v["channel"], tts_route, beat["line"], d / f"vo{i:02d}.wav", v["id"])
+            segs.append(build_segment(shot, beat, clip, voice, tmp / f"seg{i:02d}.mp4", tmp, native_audio=native))
         final = assemble(segs, ch["ai_label"], d / "final.mp4")
         files = {"final": str(final)}
         self._set(v["id"], files_json=db.jdump(files), status=AWAIT_FINAL)

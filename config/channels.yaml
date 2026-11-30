@@ -3,7 +3,8 @@
 #
 # handle: preencha com o @ real de cada conta depois de criar (uma conta por e-mail/telefone, regra do TikTok).
 # budget: limites em US$. hard = bloqueia a chamada; o alerta suave dispara em settings.soft_alert_ratio (80%).
-# models: ids do fal.ai (confira em https://fal.ai/models) e chave da tabela config/prices.yaml.
+# routes: rotas de config/providers.yaml para imagem, video (por tipo de corte) e voz.
+#   Os canais baratos rodam a US$0: fotos (suas ou Flux gratis) + movimento no ffmpeg + voz gratis.
 
 niche: "Casa Esperta"
 pillars:
@@ -22,7 +23,7 @@ channels:
     handle: "@casaesperta.ana"          # placeholder
     style: "Apresentadora de IA falando para a camera (talking-head), tom de amiga que explica. Produto real aparece em uso nos cortes."
     ai_label: "Apresentadora gerada por IA"
-    voice: native                        # o modelo de video ja gera a fala (ex.: Gemini Omni / Grok Imagine com audio)
+    voice: tts                           # o corte 'presenter' usa a fala nativa do Gemini Omni; se cair no ken-burns, usa TTS
     shots: [{kind: presenter, seconds: 8}, {kind: product_broll, seconds: 5}, {kind: product_broll, seconds: 5}, {kind: cta_card, seconds: 3}]
     script_template: |
       0-2s GANCHO falado olhando pra camera, com o produto ja em uso no fundo.
@@ -34,8 +35,8 @@ channels:
       - "Ninguem te contou isso sobre {x}"
       - "Eu nao sabia que precisava disso ate ver..."
     cadence: {posts_per_day: 1, times: ["12:00"]}
-    models: {image: nano-banana, video: grok-imagine, tts: none}
-    budget: {daily_usd: 3.0, monthly_usd: 25.0}
+    routes: {image: image, video: {presenter: video_presenter, default: video_free}, tts: tts_free}
+    budget: {daily_usd: 2.0, monthly_usd: 15.0}
 
   maos_macro:
     enabled: true
@@ -54,8 +55,8 @@ channels:
       - "Olha o que sai de um {x} 'limpo'"
       - "O detalhe que muda tudo em {x}"
     cadence: {posts_per_day: 1, times: ["19:00"]}
-    models: {image: nano-banana, video: pixverse-v6, tts: none}
-    budget: {daily_usd: 1.5, monthly_usd: 12.0}
+    routes: {image: image, video: {default: video_free}, tts: tts_free}
+    budget: {daily_usd: 0.50, monthly_usd: 4.0}
 
   curiosidade:
     enabled: true
@@ -74,8 +75,8 @@ channels:
       - "A ciencia por tras de {x}"
       - "O numero que te enganam em {x}"
     cadence: {posts_per_day: 1, times: ["12:00"]}
-    models: {image: nano-banana, video: pixverse-v6, tts: elevenlabs-v4}
-    budget: {daily_usd: 2.0, monthly_usd: 15.0}
+    routes: {image: image, video: {default: video_free}, tts: tts_free}
+    budget: {daily_usd: 0.50, monthly_usd: 4.0}
 
   lista_3_achados:
     enabled: true
@@ -93,5 +94,5 @@ channels:
       - "3 erros que todo mundo comete com {x}"
       - "O presente pra quem ja tem de tudo: 3 ideias"
     cadence: {posts_per_day: 1, times: ["19:00"]}
-    models: {image: nano-banana, video: pixverse-v6, tts: elevenlabs-v4}
-    budget: {daily_usd: 2.0, monthly_usd: 15.0}
+    routes: {image: image, video: {default: video_free}, tts: tts_free}
+    budget: {daily_usd: 0.50, monthly_usd: 4.0}

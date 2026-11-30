@@ -2,9 +2,10 @@
 
 > 🇧🇷 Português · [🇺🇸 English](README.en.md)
 
-Estúdio local de vídeos curtos para o TikTok com agentes de IA. Ele roda **3 ou 4 canais do mesmo nicho (Casa Esperta)** com **estilos e roteiros diferentes** para testar qual formato o público prefere, e passa **toda chamada de LLM e de geração de vídeo por um único gateway** com orçamento, limites, alertas e relatório de FinOps. O mesmo painel mostra métricas dos vídeos, comissões e ROI.
+Estúdio local de vídeos curtos para o TikTok com agentes de IA, feito para **gastar o mínimo**: usa primeiro as camadas grátis dos provedores diretos (Gemini, Groq, Z.ai, Cloudflare), suas próprias fotos e o ffmpeg, e só paga quando não tem alternativa. Ele roda **3 ou 4 canais do mesmo nicho (Casa Esperta)** com **estilos e roteiros diferentes** para testar qual formato o público prefere, e passa **toda chamada de LLM e de geração de vídeo por um único gateway** com orçamento, limites, alertas e relatório de FinOps. O mesmo painel mostra métricas dos vídeos, comissões e ROI.
 
-- **Suas chaves, seu controle:** as chaves ficam só no `.env` (nunca vão pro git). LiteLLM aceita Anthropic, OpenAI, Gemini e OpenRouter.
+- **Só provedores diretos, grátis primeiro:** nada de revendedor/agregador (fal.ai, OpenRouter). O roteador tenta a camada grátis, respeita os limites por minuto e por dia, e em caso de 429 troca sozinho para o próximo provedor. As chaves ficam só no `.env` (nunca vão pro git).
+- **Canais a US$0:** `maos_macro`, `curiosidade` e `lista_3_achados` rodam sem gastar nada (foto real ou FLUX grátis + movimento de câmera no ffmpeg + voz grátis + LLM grátis).
 - **Governança de tokens:** cada chamada é registrada (canal, agente, provedor, modelo, tokens, custo em US$ e R$, vídeo). Limite por dia e por mês, por canal, por agente e global. Ao chegar em 80% há um alerta, e a chamada que passaria do teto é **bloqueada**.
 - **Teste A/B justo:** cada tema da fila vira 1 vídeo em **cada** canal. Mesmo assunto, formato diferente.
 - **Duas aprovações humanas:** você aprova os quadros (imagens) **antes** de pagar pelo vídeo e aprova o vídeo final. **O estúdio nunca posta no TikTok.** Ele entrega uma pasta pronta com vídeo, legenda e checklist.
@@ -19,16 +20,16 @@ flowchart TD
   C --> R[Revisor de OUTRO provedor]
   R --> LF[Lina: versao final com modelo forte]
   LF --> V[Diretor visual: prompts dos quadros 9:16]
-  V --> I[Produtor: imagens no fal.ai]
+  V --> I[Produtor: suas fotos > FLUX gratis > Nano Banana]
   I --> H1{{Voce aprova os quadros}}
   H1 -- rejeita --> I
-  H1 -- aprova --> P[Produtor: video + voz no fal.ai<br/>ffmpeg: legenda, texto grande, selo de IA desde 0 s]
+  H1 -- aprova --> P[Produtor: movimento ffmpeg gratis ou Gemini Omni<br/>voz gratis; ffmpeg: legenda, selo de IA desde 0 s]
   P --> H2{{Voce aprova o video final}}
   H2 -- aprova --> OUT[output/ready/canal/video: video.mp4 + caption.txt + checklist.md]
   OUT --> YOU[Voce posta pelo app do TikTok]
   YOU --> N[Nexo: importa CSV do TikTok Studio e do TikTok Shop<br/>compara formatos, decide cortar / manter / escalar]
-  subgraph GW[Gateway: toda chamada paga passa aqui]
-    B[orcamento global / canal / agente, dia e mes<br/>alerta 80%, bloqueio no teto, cache, downgrade]
+  subgraph GW[Gateway: toda chamada passa aqui]
+    B[rota gratis primeiro, troca no 429, cota gratis do dia<br/>orcamento global / canal / agente, alerta 80%, bloqueio no teto, cache]
   end
   L -.-> GW
   R -.-> GW
@@ -40,27 +41,44 @@ flowchart TD
 
 ### Os agentes (espelham os bots da plataforma)
 
-| Agente local | Bot equivalente | O que faz | Modelo padrão |
+| Agente local | Bot equivalente | O que faz | Rota (config/providers.yaml) |
 |---|---|---|---|
-| `garimpo` | Garimpo | Tema de curiosidade ligado a um produto que pode ser vendido depois. Começa pelas 20 ideias do plano | `gemini/gemini-flash-latest` |
-| `lina` | Lina Conteúdo | Roteiro: gancho de 0 a 2 s, demonstração, prova e CTA ("segue pra parte 2" na fase 1) | rascunho `gemini-flash`, final `anthropic/claude-sonnet-5-5` |
-| `revisor` | Revisor de outra IA | Confere fatos, produto real e regras. **Tem que ser de outro provedor**, senão o programa não inicia | `openai/gpt-6.2-sol` |
-| `visual` | Lina (visual) | Prompt de cada quadro em 9:16, respeitando as zonas seguras | `gemini-flash` |
-| `produtor` | — | fal.ai (imagem, vídeo e voz) e montagem no ffmpeg | preços em `config/prices.yaml` |
+| `garimpo` | Garimpo | Tema de curiosidade ligado a um produto que pode ser vendido depois. Começa pelas 20 ideias do plano | `text_draft` |
+| `lina` | Lina Conteúdo | Roteiro: gancho de 0 a 2 s, demonstração, prova e CTA ("segue pra parte 2" na fase 1) | rascunho `text_draft`, final `text_final` |
+| `revisor` | Revisor de outra IA | Confere fatos, produto real e regras. **Sempre de outro fabricante** que o autor do rascunho (o roteador exclui a família de quem escreveu) | `text_review` |
+| `visual` | Lina (visual) | Prompt de cada quadro em 9:16, respeitando as zonas seguras | `text_draft` |
+| `produtor` | — | Imagem, vídeo e voz pelas rotas do canal, montagem no ffmpeg | `image`, `video_*`, `tts_free` |
 | `nexo` | Nexo Métricas | Importa exportações, compara canais e decide | regras determinísticas |
 
-Os ids dos modelos são do LiteLLM. Troque pelo `.env` (`DRAFT_MODEL`, `FINAL_MODEL`, `REVIEWER_MODEL`, `LINA_FINAL_MODEL`...) ou em `config/agents.yaml`. Confira os nomes atuais na documentação de cada provedor.
+### Provedores e roteamento (preços conferidos nas páginas oficiais em 29/11/2026)
+
+Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo com preços, cotas e links fica em `config/prices.yaml`. O roteador usa **grátis/local primeiro** (na ordem da lista), depois os pagos **do mais barato ao mais caro**. Ele pula quem não tem chave no `.env`, quem recebeu 429 há pouco (espera ~1 min; se o limite for diário, espera até o reset do provedor) e quem já gastou a cota grátis do dia, contada pelo próprio ledger.
+
+| Rota | Ordem | Custo |
+|---|---|---|
+| `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash | grátis; pago a partir de US$0,10/US$0,50 por 1M tokens |
+| `text_final` | Gemini 3.8 Flash (20 req/dia grátis) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 | grátis na maioria dos dias |
+| `text_review` | gpt-oss-120b (Groq) → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, **excluindo o fabricante do rascunho** | grátis |
+| `image` | suas fotos (`assets/stills/`) → FLUX.1 schnell (Cloudflare, ~57/dia grátis) → Nano Banana 2 Lite (US$0,0336) → Nano Banana (US$0,039) | US$0 com fotos/FLUX |
+| `video_free` | ken-burns (movimento de câmera no ffmpeg) | US$0 |
+| `video_presenter` | Gemini Omni 1.2 Flash 720p (US$0,07/s, com fala nativa) → ken-burns | pago (só a apresentadora) |
+| `tts_free` | Gemini 3.8 Flash-Lite TTS (grátis) → Edge TTS (grátis, não oficial) → Kokoro (local, voz pt-BR) → silêncio | US$0 |
+
+- **`GEMINI_TIER`**: a mesma chave do Gemini serve a camada grátis e a paga; quem decide é o projeto no AI Studio (com ou sem faturamento). Se você ativar o faturamento, ponha `GEMINI_TIER=paid` para o FinOps cobrar certo. Nesse caso o roteador passa a preferir GLM/Groq, que continuam grátis.
+- **`STUDIO_FREE_ONLY=1`**: nunca chama nada pago. A apresentadora cai no ken-burns com voz grátis.
+- **Imagem e vídeo do Gemini não têm camada grátis.** Num projeto sem faturamento o Google responde 429 com "limit: 0 ... Free Tier"; o roteador entende isso, pula o modelo até o reset do dia e segue para o próximo candidato.
+- Para trocar ou reordenar provedores, edite só `config/providers.yaml`. `uv run studio check-config` mostra cada rota, quem está disponível e por quê.
 
 ### Os 4 canais (`config/channels.yaml`)
 
-| Canal | Formato | Voz | Vídeo padrão | Estimativa por vídeo* |
-|---|---|---|---|---|
-| `apresentadora` | Apresentadora de IA falando para a câmera | nativa do modelo | `grok-imagine` | ~US$1,55 |
-| `maos_macro` | Sem rosto: mãos e produto em close, texto grande, ASMR | sem voz | `pixverse-v6` | ~US$0,30 |
-| `curiosidade` | Narração "por que...?" com b-roll | TTS | `pixverse-v6` | ~US$0,34 |
-| `lista_3_achados` | Lista rápida com "3 achados", cortes de 1,5 a 2 s | TTS | `pixverse-v6` | ~US$0,40 |
+| Canal | Formato | Voz | Vídeo | Estimativa por vídeo* | Se as cotas grátis acabarem |
+|---|---|---|---|---|---|
+| `apresentadora` | Apresentadora de IA falando para a câmera | nativa do Gemini Omni | Omni 720p no corte da apresentadora, ken-burns nos outros | ~US$0,84 (R$4,62) | ~US$1,00 |
+| `maos_macro` | Sem rosto: mãos e produto em close, texto grande, ASMR | sem voz | ken-burns | **US$0** | ~US$0,15 |
+| `curiosidade` | Narração "por que...?" com b-roll | TTS grátis | ken-burns | **US$0** | ~US$0,16 |
+| `lista_3_achados` | Lista rápida com "3 achados", cortes de 1,5 a 2 s | TTS grátis | ken-burns | **US$0** | ~US$0,21 |
 
-\*Estimativa do pre-flight com a tabela de preços atual, incluindo refação de 50% dos cortes. Rode `uv run studio produce --dry-run` para ver os números atualizados. Cada canal tem estilo, modelo de roteiro, banco de ganchos, cadência, modelos e orçamento próprios. Para usar só 3 canais, ponha `enabled: false` em um deles.
+\*Pre-flight com refação de 50% dos cortes. US$0 supõe fotos suas em `assets/stills/` ou o FLUX grátis da Cloudflare; sem nenhum dos dois, as imagens saem pelo Nano Banana 2 Lite (~US$0,15 a US$0,20 por vídeo). A apresentadora em 360p custaria ~US$0,28. Rode `uv run studio produce --dry-run` para ver os números com as suas chaves. Para usar só 3 canais, ponha `enabled: false` em um deles.
 
 ## Início rápido no Mac (5 minutos)
 
@@ -76,9 +94,10 @@ uv run studio --mock dashboard      # painel em http://localhost:8501
 
 ### Ligando de verdade
 
-1. Abra o `.env` e preencha **pelo menos 2 provedores de LLM diferentes** (ex.: `GEMINI_API_KEY` + `ANTHROPIC_API_KEY` + `OPENAI_API_KEY`, ou só `OPENROUTER_API_KEY` com modelos de vendors diferentes) e a `FAL_KEY` (crédito em [fal.ai](https://fal.ai)).
-2. Confira em [fal.ai/models](https://fal.ai/models) se os `fal_id` e preços em `config/prices.yaml` ainda batem. Eles mudam com frequência.
-3. Ajuste os orçamentos em `config/channels.yaml`, `config/agents.yaml` e `config/budgets.yaml`.
+1. Abra o `.env` e preencha as chaves grátis: `GEMINI_API_KEY` ([AI Studio](https://aistudio.google.com/apikey)) e `GROQ_API_KEY` ([console.groq.com](https://console.groq.com/keys)) já bastam para texto, revisão cruzada e voz. Opcionais: `ZAI_API_KEY` (GLM grátis), `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (imagens grátis), `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (reserva paga e barata).
+2. Coloque fotos reais dos produtos em `assets/stills/` (veja o `LEIA-ME.md` lá). Para voz offline: `uv sync --extra kokoro` ou `uv sync --extra freetts`.
+3. Os preços mudam: confira os links `source:` em `config/prices.yaml`.
+4. Ajuste os orçamentos em `config/channels.yaml`, `config/agents.yaml` e `config/budgets.yaml`.
 
 ```bash
 uv run studio check-config                    # valida configs e revisao cruzada, mostra quais chaves existem
@@ -109,13 +128,13 @@ O painel também permite aprovar e rejeitar quadros e vídeos com um clique.
 
 ## Governança e FinOps
 
-**Um gateway para tudo** (`src/casa_studio/gateway.py`). Os agentes não chamam LLM nem fal.ai direto. Em cada chamada o gateway:
+**Um gateway para tudo** (`src/casa_studio/gateway.py`). Os agentes não chamam nenhum provedor direto. Em cada chamada o gateway:
 
-1. **Escolhe o modelo pela política de roteamento.** O rascunho usa o modelo barato e só a versão final, que vai pra sua aprovação, usa o forte. Se o canal passar de 60% do orçamento (`downgrade_at_ratio`), até a versão final passa a usar o barato, e isso fica registrado como `downgraded`.
+1. **Escolhe o provedor pela rota:** grátis primeiro, troca no 429, respeita a cota grátis do dia. O rascunho usa a rota barata e só a versão final, que vai pra sua aprovação, usa a mais forte. Se o canal passar de 60% do orçamento (`downgrade_at_ratio`), até a versão final passa a usar o barato, e isso fica registrado como `downgraded`.
 2. **Consulta o cache.** Um prompt idêntico devolve a resposta salva com custo zero (`cache_hit`). Com Claude, o guia de estilo longo usa o prompt caching da Anthropic.
 3. **Estima o custo** antes de chamar: tokens estimados vezes a tabela de preços, ou unidades de imagem, segundos de vídeo e caracteres de voz.
 4. **Confere todos os limites aplicáveis:** global (dia e mês), canal (dia e mês) e agente (dia e mês). Em 80% grava um alerta suave. Se a chamada fosse passar do teto, ela é **bloqueada**: nada é cobrado, o bloqueio entra no ledger com `status=blocked` e aquele canal para nessa rodada. Os outros canais seguem com o orçamento deles. Se o limite estourado for global ou de agente, a rodada inteira para.
-5. **Registra o custo real** no SQLite (`data/studio.db`): timestamp, canal, agente, provedor, modelo, tokens de entrada e saída, unidades, US$, vídeo e status. O custo vem do LiteLLM quando ele conhece o modelo, senão da tabela `config/prices.yaml`.
+5. **Registra tudo** no SQLite (`data/studio.db`): timestamp, canal, agente, provedor, modelo, rota, cobrança (`free`, `local` ou `paid`), tokens, unidades, US$, vídeo e status. Chamada grátis entra com **US$0 e os tokens contados**, mais o **custo sombra** (quanto teria custado no preço pago). 429 entra como `rate_limited`. O `finops report` e o painel mostram a economia das camadas grátis e quanto de cada cota grátis você já usou hoje.
 
 Também tem um **callback do LiteLLM** que pega qualquer chamada feita fora do gateway e registra como `agent=untracked`, pra nada gastar escondido.
 
@@ -158,21 +177,32 @@ As colunas das exportações do TikTok Studio mudam e vêm em português ou ingl
 - **Afiliado do TikTok Shop é por conta:** cada conta precisa de **1.000 seguidores**, ter 18 anos ou mais e verificação com CPF e documento ([Creator Eligibility Policy, 01/07/2026](https://seller-br.tiktok.com/university/essay?knowledge_id=1396756526679824)). A política também cita contas "associadas" (mesmo login, por exemplo) que tiveram a permissão revogada. Abaixo de 2.000 seguidores a conta fica num piloto de 30 dias, com até 10 vídeos com produto por dia. Segundo guias de setembro de 2026, um mesmo documento verifica até 5 contas de criador. Confirme isso na tela de verificação.
 - As políticas mudam. Confira as páginas acima antes de abrir as contas (consultadas em 29/11/2026).
 
+## Cuidados com as camadas grátis
+
+- **Camada grátis do Gemini usa seus prompts para treinar modelos** ("Content used to improve our products"). Não mande dados de clientes nem segredos. Com faturamento ativo isso não acontece.
+- O Google não publica os limites grátis por modelo; os números em `prices.yaml` (ex.: Flash-Lite 15 req/min e 500 req/dia, Flash 20 req/dia) foram observados por terceiros e estão marcados como não verificados. O roteador usa o 429 real como fonte da verdade.
+- Os limites do Gemini são por **projeto** e o dia vira à meia-noite do Pacífico (5h em Fortaleza).
+- **Edge TTS** é um serviço não oficial da Microsoft: pode parar sem aviso (o roteador cai para o Kokoro).
+- **Veo** não está mais disponível no Gemini API (desligado em 22/10/2026); o vídeo do Google agora é o Gemini Omni, só pago.
+- Disponibilidade no Brasil não foi confirmada explicitamente para Groq, Z.ai e Cloudflare Workers AI.
+
 ## O que é real e o que é simulado no `--mock`
 
 | Parte | `--mock` | Modo real |
 |---|---|---|
 | LLM (Garimpo, Lina, revisor, visual) | respostas fixas em `mock_llm.py` | LiteLLM com as suas chaves |
-| Imagens e vídeos | quadros de exemplo e zoom feitos no ffmpeg | fila do fal.ai (`queue.fal.run`) |
-| Voz | silêncio (o custo é simulado) | TTS no fal.ai (ElevenLabs) |
+| Imagens | quadros de exemplo feitos no ffmpeg | suas fotos, Cloudflare FLUX ou Gemini (Nano Banana) |
+| Vídeo | ken-burns no ffmpeg | ken-burns, ou Gemini Omni para a apresentadora |
+| Voz | silêncio (o custo é simulado) | Gemini TTS grátis, Edge TTS ou Kokoro |
 | Montagem, legenda e selo de IA | **ffmpeg de verdade**, 1080x1920 | igual |
 | Ledger, orçamentos, bloqueios e relatório | **reais**, com custo simulado pela tabela (banco separado `data/studio-mock.db`) | reais (`data/studio.db`) |
 
 ## Estrutura
 
 ```
-config/          channels.yaml (canais A/B), agents.yaml (modelos e roteamento), budgets.yaml, prices.yaml, topics_seed.yaml
-src/casa_studio/ gateway.py (governanca), pipeline.py (orquestrador e aprovacoes), media.py (fal.ai e mock),
+config/          providers.yaml (rotas), prices.yaml (catalogo, cotas gratis e precos), channels.yaml, agents.yaml, budgets.yaml
+assets/stills/   suas fotos de produto (imagem gratis)
+src/casa_studio/ gateway.py (governanca), pipeline.py (orquestrador e aprovacoes), media.py (adaptadores de imagem/video/voz),
                  assemble.py (ffmpeg), compliance.py, metrics.py (Nexo), finops.py, web.py (painel), cli.py
 examples/        CSVs de exemplo (TikTok Studio pt/en, afiliado, gastos da plataforma)
 tests/           pytest com mocks (inclui o fluxo de ponta a ponta com ffmpeg)
@@ -182,8 +212,8 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 24 testes: config, gateway (tetos, alertas, cache, downgrade), regras, metricas, FinOps,
-                          # LiteLLM e fal.ai com rede simulada, fluxo completo com ffmpeg, CLI e painel
+uv run pytest -q          # 42 testes: roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+                          # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```
 

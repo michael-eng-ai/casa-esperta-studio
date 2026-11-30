@@ -2,9 +2,10 @@
 
 > [🇧🇷 Português](README.md) · 🇺🇸 English
 
-A local short-video studio for TikTok, run by AI agents. It runs **3–4 channels in the same niche ("Casa Esperta": home finds, tricks and curiosities)**, each with its **own style and script format**, to A/B test which format the audience prefers. **Every LLM call and every paid generation call goes through one gateway** with budgets, hard caps, soft alerts and a FinOps report. The same dashboard shows video metrics, affiliate commissions and ROI.
+A local short-video studio for TikTok, run by AI agents and built to **spend as little as possible**: it uses the free tiers of direct providers (Gemini, Groq, Z.ai, Cloudflare), your own product photos and ffmpeg first, and pays only when there is no free option. It runs **3–4 channels in the same niche ("Casa Esperta": home finds, tricks and curiosities)**, each with its **own style and script format**, to A/B test which format the audience prefers. **Every LLM call and every paid generation call goes through one gateway** with budgets, hard caps, soft alerts and a FinOps report. The same dashboard shows video metrics, affiliate commissions and ROI.
 
-- **Your keys, your control:** keys live only in `.env` (never committed). LiteLLM covers Anthropic, OpenAI, Gemini and OpenRouter.
+- **Direct providers only, free first:** no resellers or aggregators (fal.ai, OpenRouter). The router tries free tiers first, respects per-minute and per-day limits, and on a 429 falls back to the next provider automatically. Keys live only in `.env` (never committed).
+- **$0 channels:** `maos_macro`, `curiosidade` and `lista_3_achados` run at $0 (real photo or free FLUX + ffmpeg camera motion + free TTS + free LLM tiers).
 - **Token governance:** every call is logged (channel, agent, provider, model, tokens, USD/BRL cost, video). There are daily and monthly caps per channel, per agent and globally. You get a soft alert at 80%, and any call that would exceed a cap is **blocked**.
 - **Fair A/B test:** each queued topic becomes one video in **every** channel. Same topic, different format.
 - **Two human gates:** you approve the frames **before** paying for video, then you approve the final cut. **The studio never posts to TikTok.** It writes a ready-to-post folder (video, caption with AI disclosure, checklist).
@@ -12,14 +13,32 @@ A local short-video studio for TikTok, run by AI agents. It runs **3–4 channel
 
 ## Agents (mirroring the cloud platform bots)
 
-| Local agent | Role | Default model |
+| Local agent | Role | Route |
 |---|---|---|
-| `garimpo` | Topic planner: curiosity topics tied to a product that can be sold later. Starts from the plan's 20 ideas | `gemini/gemini-flash-latest` |
-| `lina` | Scriptwriter: 0–2 s hook, demo, proof, CTA ("follow for part 2" in phase 1) | draft `gemini-flash`, final `anthropic/claude-sonnet-5-5` |
-| `revisor` | Reviewer on a **different provider**. The studio refuses to start otherwise | `openai/gpt-6.2-sol` |
-| `visual` | Frame prompts per shot (9:16, safe zones) | `gemini-flash` |
-| `produtor` | fal.ai image, video and TTS, then ffmpeg assembly | `config/prices.yaml` |
+| `garimpo` | Topic planner: curiosity topics tied to a product that can be sold later | `text_draft` |
+| `lina` | Scriptwriter: 0–2 s hook, demo, proof, CTA ("follow for part 2" in phase 1) | `text_draft`, final `text_final` |
+| `revisor` | Reviewer, always from a **different vendor** than the draft's author (the router excludes that family) | `text_review` |
+| `visual` | Frame prompts per shot (9:16, safe zones) | `text_draft` |
+| `produtor` | Image, video and voice through the channel's routes, then ffmpeg assembly | `image`, `video_*`, `tts_free` |
 | `nexo` | Ingests TikTok Studio and TikTok Shop exports, compares formats, decides kill/keep/scale | deterministic rules |
+
+## Providers and routing (prices checked on official pages, 2026-11-29)
+
+Routes live in `config/providers.yaml`; the catalog (prices, free quotas, source links) is `config/prices.yaml`.
+
+| Route | Order |
+|---|---|
+| `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash |
+| `text_final` | Gemini 3.8 Flash (20 free req/day) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 |
+| `text_review` | Groq gpt-oss-120b → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, excluding the draft's vendor |
+| `image` | your photos (`assets/stills/`) → Cloudflare FLUX.1 schnell (~57 free/day) → Nano Banana 2 Lite ($0.0336) → Nano Banana ($0.039) |
+| `video_free` | ken-burns (ffmpeg camera motion, $0) |
+| `video_presenter` | Gemini Omni 1.2 Flash 720p ($0.07/s, native speech) → ken-burns |
+| `tts_free` | Gemini 3.8 Flash-Lite TTS (free) → Edge TTS (free, unofficial) → Kokoro (local, pt-BR voices) → silence |
+
+Estimated cost per video (50% retakes): `apresentadora` ~$0.84, the other three channels **$0** (paid fallback ~$0.15–0.21 if every free quota is gone). `GEMINI_TIER=paid` tells FinOps your AI Studio project has billing on; `STUDIO_FREE_ONLY=1` never calls anything paid. Gemini image and video have no free tier (a project without billing gets a 429 "limit: 0 ... Free Tier", which the router treats as "skip until the daily reset"). Veo is no longer served by the Gemini API (shut down 2026-10-22); Omni replaces it.
+
+**Caveat:** Gemini's free tier uses your prompts to improve Google's products. Free limits are not published per model; the numbers in `prices.yaml` are observed values marked as unverified, and the router treats real 429s as the source of truth.
 
 ## Quickstart (Mac, 5 minutes)
 
@@ -32,7 +51,7 @@ open output/mock/ready
 uv run studio --mock dashboard   # http://localhost:8501
 ```
 
-To go live, add at least two different LLM providers plus `FAL_KEY` to `.env`. Check the `fal_id`s and prices in `config/prices.yaml` against [fal.ai/models](https://fal.ai/models), then run:
+To go live, add the free keys to `.env`: `GEMINI_API_KEY` and `GROQ_API_KEY` are enough for text, cross-vendor review and voice. Optional: `ZAI_API_KEY`, Cloudflare (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) for free images, `ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` as cheap paid fallbacks. Drop product photos in `assets/stills/`. Then run:
 
 ```bash
 uv run studio check-config
@@ -53,11 +72,11 @@ uv run studio finops add-platform --agent "Lina Conteudo" --usd 1.20
 
 `gateway.py` is the single choke point. For each call it does the following:
 
-1. **Routes the model:** cheap model for drafts, strong model only for the final version you approve. Above 60% of a channel's budget, final calls fall back to the cheap model, logged as `downgraded`.
+1. **Routes the provider:** free first, falls back on 429, respects today's free quota. Cheap route for drafts, stronger route only for the final version you approve. Above 60% of a channel's budget, final calls fall back to the cheap model, logged as `downgraded`.
 2. **Checks the cache:** an identical prompt returns the cached reply at $0. Long system prompts use Anthropic prompt caching.
 3. **Estimates the cost** before calling.
 4. **Checks every applicable limit:** global, channel and agent, each daily and monthly. It writes a soft alert at 80%. If the call would exceed a cap, it is **blocked**: nothing is charged, the block is logged (`status=blocked`) and that channel stops for this run while the other channels keep their own budgets. A global or agent cap stops the whole run.
-5. **Records the real cost** in SQLite. The cost comes from LiteLLM when it knows the model, otherwise from the editable price table.
+5. **Records everything** in SQLite, including billing class (`free`/`local`/`paid`). Free calls are logged at $0 with token counts plus a *shadow cost* (what they would have cost on the paid tier); 429s are logged as `rate_limited`. The FinOps report shows savings and today's free-quota usage per provider.
 
 A LiteLLM callback also logs any call made outside the gateway as `agent=untracked`.
 
@@ -83,7 +102,7 @@ The studio enforces these rules in code and in the posting checklist:
 
 ## What `--mock` simulates
 
-The LLM replies (`mock_llm.py`), the image and video generation (ffmpeg placeholders) and the TTS (silence) are simulated. Assembly, captions, the AI label, the ledger, budgets, blocking and reports are **real**, with costs simulated from the price table in a separate database (`data/studio-mock.db`).
+The LLM replies (`mock_llm.py`), image generation (ffmpeg placeholders), paid video (replaced by ken-burns) and TTS (silence) are simulated. Assembly, captions, the AI label, the ledger, budgets, blocking and reports are **real**, with costs simulated from the price table in a separate database (`data/studio-mock.db`).
 
 ## Tests
 
@@ -92,6 +111,6 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-There are 24 tests, including an end-to-end run with real ffmpeg, plus LiteLLM and fal.ai with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
+There are 42 tests: routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
 
 MIT License.

@@ -19,8 +19,12 @@ CREATE TABLE IF NOT EXISTS ledger (
   video_id TEXT,
   status TEXT NOT NULL,            -- ok | cache_hit | blocked | error | downgraded
   mock INTEGER DEFAULT 0,
-  price_source TEXT, note TEXT
+  price_source TEXT, note TEXT,
+  billing TEXT,                    -- free | paid | local
+  candidate TEXT, route TEXT,      -- catalog key (config/prices.yaml) and route (config/providers.yaml)
+  shadow_usd REAL DEFAULT 0        -- what the call WOULD cost at the paid price (savings of free tiers)
 );
+CREATE TABLE IF NOT EXISTS cooldowns (candidate TEXT PRIMARY KEY, until_ts TEXT, reason TEXT);
 CREATE INDEX IF NOT EXISTS ix_ledger_day ON ledger(day);
 CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, scope TEXT, key TEXT, period TEXT,
@@ -67,6 +71,11 @@ def connect(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(ledger)")}
+    for col, typ in [("billing", "TEXT"), ("candidate", "TEXT"), ("route", "TEXT"), ("shadow_usd", "REAL DEFAULT 0")]:
+        if col not in cols:  # migrate databases created by v0.1
+            con.execute(f"ALTER TABLE ledger ADD COLUMN {col} {typ}")
+    con.commit()
     return con
 
 

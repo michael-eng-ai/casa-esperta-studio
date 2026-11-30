@@ -17,6 +17,10 @@ dependencies = [
   "python-multipart>=0.0.9",
 ]
 
+[project.optional-dependencies]
+freetts = ["edge-tts>=7.0"]            # voz gratis (servico nao oficial da Microsoft)
+kokoro = ["kokoro>=0.9", "soundfile>=0.12"]  # voz local pt-BR (precisa de espeak-ng)
+
 [project.scripts]
 studio = "casa_studio.cli:app"
 

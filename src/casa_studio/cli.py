@@ -9,7 +9,7 @@ from pathlib import Path
 import typer
 
 from . import db
-from .config import ConfigError, available_keys, load_settings, provider_of, validate
+from .config import ConfigError, available_keys, load_settings, validate
 from .finops import add_platform, import_platform, render_text, report
 from .gateway import BudgetExceeded, Gateway
 from .metrics import ab_report, ingest_metrics, ingest_sales, record_followers
@@ -52,10 +52,17 @@ def check_config():
     s, _, _ = _ctx()
     for w in validate(s):
         typer.secho(f"aviso: {w}", fg="yellow")
-    lina = s.agents["lina"]
     typer.echo(f"Canais ativos ({len(s.active_channels)}): {', '.join(s.active_channels)}")
-    typer.echo(f"Lina: rascunho={lina['draft_model']} final={lina['final_model']} -> revisor={lina['reviewer']} "
-               f"({provider_of(lina['final_model'])} vs {provider_of(lina['reviewer'])})")
+    gw = Gateway(s, db.connect(s.db_path), responder=lambda *a: "")
+    for route in s.providers.get("routes", {}):
+        typer.echo(f"Rota {route}:")
+        for cand, skip in gw.candidates(route):
+            mark = "->" if not skip else "  "
+            typer.echo(f"  {mark} {cand['key']:<28} {gw.billing(cand):<5} {cand.get('family', ''):<16} "
+                       f"{'ok' if not skip else skip}")
+    lina = s.agents["lina"]
+    typer.echo(f"Revisao cruzada: rascunho '{lina['draft_route']}' e revisor '{lina['review_route']}' de fabricantes diferentes "
+               "(checado a cada roteiro).")
     for k, ok in available_keys().items():
         typer.echo(f"  {k}: {'ok' if ok else '-'}")
     typer.echo(f"Banco: {s.db_path} | Saida: {s.output_dir} | modo: {'MOCK' if s.mock else 'REAL'}")
@@ -88,10 +95,13 @@ def produce(channel: str = typer.Option(None, help="Canal (padrao: todos)."),
         typer.secho(f"canal desconhecido: {channel}. Opcoes: {', '.join(s.channels)}", fg="red")
         raise typer.Exit(2)
     pf = st.preflight(channel, limit)
-    typer.echo(f"Pre-flight: {len(pf['videos'])} video(s), estimativa US${pf['total_usd']:.4f} (R${pf['total_brl']:.2f})")
+    typer.echo(f"Pre-flight: {len(pf['videos'])} video(s), estimativa US${pf['total_usd']:.4f} (R${pf['total_brl']:.2f}) "
+               "com os provedores disponiveis agora (cota gratis = US$0)")
     for v in pf["videos"]:
         typer.echo(f"  {v['video_id']:<28} {v['status']:<24} US${v['total_usd']:.4f} "
-                   f"(img {v['images']:.3f} | video {v['video']:.3f} | voz {v['tts']:.3f} | llm {v['llm']:.4f})")
+                   f"(img {v['images']:.3f} | video {v['video']:.3f} | voz {v['tts']:.3f} | llm {v['llm']:.4f}) "
+                   f"| se as cotas gratis acabarem: US${v['paid_fallback_usd']:.4f}")
+        typer.echo("      via " + ", ".join(f"{k}={c}" for k, c in v["providers"].items()))
     for ch, rem in pf["remaining_usd"].items():
         typer.echo(f"  saldo {ch}: " + ", ".join(f"{k.split(':', 1)[1].replace('*', 'global')}=US${v:.2f}" for k, v in rem.items()))
     if dry_run or not pf["videos"]:

@@ -46,10 +46,24 @@ def test_sales_platform_spend_and_roi(settings, con):
     assert import_platform(con, EX / "platform_spend_sample.csv") == 3
     add_platform(con, "Nexo Metricas", 0.25)
     from casa_studio.gateway import Gateway
-    Gateway(settings, con).record_generation("video", "pixverse-v6", 10, channel="maos_macro", video_id="v001-maos_macro")
+    Gateway(settings, con).media("video", "video_presenter", 5, lambda c: ("f", {"units": 5}),
+                                 channel="maos_macro", video_id="v001-maos_macro")
     r = report(settings, con, "2026-12")
     roi = {x["channel"]: x for x in r["roi"]}
     assert roi["maos_macro"]["commission_brl"] == 19.78
     now = report(settings, con)
     assert now["studio_usd"] > 0 and now["platform_usd"] >= 0.25
     assert "FinOps" in render_text(now)
+    assert "Cota gratis hoje" in render_text(now)
+
+
+def test_free_calls_tracked_in_finops(settings, con):
+    from casa_studio.gateway import Gateway
+
+    gw = Gateway(settings, con)
+    gw.complete("garimpo", "sistema " * 20, "liste temas de cozinha " * 10)
+    r = report(settings, con)
+    free = {x["k"]: x for x in r["by_billing"]}["free"]
+    assert free["usd"] == 0 and free["tin"] > 0 and free["shadow"] > 0 and r["saved_usd"] > 0
+    q = {x["k"]: x for x in r["free_quota"]}["gemini-3.5-flash-lite"]
+    assert q["rpd_used"] == 1 and q["trains_on_free"]

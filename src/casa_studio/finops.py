@@ -73,6 +73,13 @@ def report(s: Settings, con: sqlite3.Connection, month: str | None = None) -> di
         "platform_by_agent": db.rows(con, "SELECT agent AS k, ROUND(SUM(usd),4) AS usd FROM platform_spend "
                                           "WHERE substr(date,1,7)=? GROUP BY agent ORDER BY usd DESC", (month,)),
         "budget_burn": burn,
+        "by_billing": db.rows(con, f"SELECT COALESCE(billing,'-') AS k, ROUND(SUM(cost_usd),4) AS usd, COUNT(*) AS calls, "
+                                   f"SUM(tokens_in) AS tin, SUM(tokens_out) AS tout, ROUND(SUM(shadow_usd),4) AS shadow "
+                                   f"FROM ledger WHERE month=? AND {OK} GROUP BY billing ORDER BY calls DESC", (month,)),
+        "saved_usd": round(float(db.one(con, f"SELECT COALESCE(SUM(shadow_usd-cost_usd),0) FROM ledger "
+                                             f"WHERE month=? AND {OK}", (month,))), 4),
+        "free_quota": free_quota(s, gw),
+        "rate_limited": int(db.one(con, "SELECT COUNT(*) FROM ledger WHERE month=? AND status='rate_limited'", (month,))),
         "per_video": per_video,
         "cost_per_video_usd": round(sum(v["usd"] for v in per_video) / len(per_video), 4) if per_video else None,
         "blocked_calls": int(db.one(con, "SELECT COUNT(*) FROM ledger WHERE month=? AND status='blocked'", (month,))),
@@ -83,6 +90,25 @@ def report(s: Settings, con: sqlite3.Connection, month: str | None = None) -> di
         "platform_cap_usd": s.budgets.get("platform", {}).get("monthly_usd"),
         "mock": s.mock,
     }
+
+
+def free_quota(s: Settings, gw: Gateway) -> list[dict]:
+    """Today's consumption of every free-tier candidate referenced by a route (counted from our ledger)."""
+    seen, out = set(), []
+    for keys in s.providers.get("routes", {}).values():
+        for k in keys:
+            if k in seen:
+                continue
+            seen.add(k)
+            c = s.candidate(k)
+            if gw.billing(c) != "free":
+                continue
+            u, lim = gw.quota_usage(c), c.get("free") or {}
+            out.append({"k": k, "rpd_used": u["rpd"], "rpd": lim.get("rpd"), "tpd_used": u["tpd"], "tpd": lim.get("tpd"),
+                        "units_used": round(u["units_day"], 2), "units_per_day": lim.get("units_per_day"),
+                        "reset": lim.get("reset", "UTC"), "cooling": gw.cooling(c),
+                        "trains_on_free": c.get("trains_on_free")})
+    return out
 
 
 def _all_limits(s: Settings, gw: Gateway):
@@ -104,7 +130,22 @@ def render_text(r: dict) -> str:
          f"Estudio: US${r['studio_usd']:.4f} | Plataforma (manual/CSV): US${r['platform_usd']:.2f} | "
          f"Total: US${r['total_usd']:.4f} = R${r['total_brl']:.2f}",
          f"Custo medio por video: {('US${:.4f}'.format(r['cost_per_video_usd'])) if r['cost_per_video_usd'] else '-'} | "
-         f"bloqueios: {r['blocked_calls']} | cache: {r['cache_hits']} | downgrades: {r['downgrades']}", ""]
+         f"bloqueios: {r['blocked_calls']} | cache: {r['cache_hits']} | downgrades: {r['downgrades']} | "
+         f"429 com troca de provedor: {r['rate_limited']}",
+         f"Economia das camadas gratis/locais (custo sombra a preco pago): US${r['saved_usd']:.4f}", ""]
+    L.append("Por cobranca (free = camada gratis, local = seu Mac, paid = cobrado):")
+    for row in r["by_billing"] or []:
+        L.append(f"  {row['k']:<8} {row['calls']:>4} chamadas | tokens {row['tin'] or 0}/{row['tout'] or 0} | "
+                 f"pago US${row['usd'] or 0:.4f} | sombra US${row['shadow'] or 0:.4f}")
+    L.append("Cota gratis hoje (contada pelo ledger):")
+    for q in r["free_quota"]:
+        lim = " | ".join(x for x in [
+            f"req {q['rpd_used']}/{q['rpd']}" if q["rpd"] else f"req {q['rpd_used']}",
+            f"tokens {q['tpd_used']}/{q['tpd']}" if q["tpd"] else "",
+            f"unid {q['units_used']}/{q['units_per_day']}" if q["units_per_day"] else ""] if x)
+        L.append(f"  {q['k']:<28} {lim}  (reset {q['reset']}){'  [429: resfriando]' if q['cooling'] else ''}"
+                 f"{'  [treina com seus dados]' if q['trains_on_free'] else ''}")
+    L.append("")
     for title, key in [("Por canal", "by_channel"), ("Por agente", "by_agent"), ("Por modelo", "by_model"),
                        ("Por tipo", "by_kind"), ("Por dia", "by_day"), ("Plataforma por agente", "platform_by_agent")]:
         L.append(f"{title}:")

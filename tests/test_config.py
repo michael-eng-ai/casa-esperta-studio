@@ -16,13 +16,24 @@ def test_provider_family():
     assert provider_of("openai/gpt-6.2-sol") == "openai"
 
 
-def test_same_provider_review_is_rejected(settings):
-    settings.agents["lina"]["reviewer"] = "openrouter/anthropic/claude-opus"
-    with pytest.raises(ConfigError, match="mesmo provedor"):
+def test_review_route_of_same_family_only_is_rejected(settings):
+    settings.providers["routes"]["text_review"] = ["gemini-3.5-flash-lite"]
+    with pytest.raises(ConfigError, match="revisao cruzada"):
         validate(settings)
 
 
-def test_unknown_video_model_is_rejected(settings):
-    settings.channels["maos_macro"]["models"]["video"] = "nao-existe"
-    with pytest.raises(ConfigError, match="prices.yaml"):
+def test_unknown_candidate_is_rejected(settings):
+    settings.providers["routes"]["video_free"] = ["nao-existe"]
+    with pytest.raises(ConfigError, match="video_free"):
         validate(settings)
+
+
+def test_unknown_channel_route_is_rejected(settings):
+    settings.channels["maos_macro"]["routes"]["image"] = "rota-x"
+    with pytest.raises(ConfigError, match="rota-x"):
+        validate(settings)
+
+
+def test_no_reseller_in_catalog(settings):
+    text = str(settings.prices).lower() + str(settings.providers).lower()
+    assert "fal-ai" not in text and "openrouter" not in text
