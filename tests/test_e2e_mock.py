@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from casa_studio import db
+from casa_studio import db, media
 from casa_studio.finops import report
 from casa_studio.pipeline import AWAIT_FINAL, AWAIT_FRAMES, READY
 
@@ -35,7 +35,7 @@ def test_full_flow_two_gates_and_ready_folder(settings, studio, con):
         mp4 = ready / "video.mp4"
         assert mp4.exists() and mp4.stat().st_size > 10_000
         probe = json.loads(subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
+            [media.ffprobe_bin(), "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
              "-of", "json", str(mp4)], capture_output=True, text=True).stdout)
         assert probe["streams"][0]["width"] == 1080 and probe["streams"][0]["height"] == 1920
         assert "gerad" in (ready / "caption.txt").read_text()
