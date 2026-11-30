@@ -11,19 +11,26 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .media import FPS, H, W, drawtext, ffmpeg_bin, run
+from .media import FPS, H, W, drawtext, ffmpeg_bin, ffprobe_bin, run
 
 
 def duration(path: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
-                       capture_output=True, text=True)
+    r = probe(["-show_entries", "format=duration", "-of", "json", str(path)])
     return float(json.loads(r.stdout)["format"]["duration"])
 
 
 def has_audio(path: Path) -> bool:
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
-                        "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    r = probe(["-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)])
     return bool(r.stdout.strip())
+
+
+def probe(args: list[str]) -> subprocess.CompletedProcess[str]:
+    """A probe that cannot run must stop the video: treating its empty output as "no audio" or
+    letting it surface as a JSON error hides the real cause (missing or broken ffprobe)."""
+    r = subprocess.run([ffprobe_bin(), "-v", "error", *args], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"ffprobe falhou: {' '.join(args[-3:])}\n{r.stderr[-1500:]}")
+    return r
 
 
 def build_segment(shot: dict, beat: dict, clip: Path | None, voice: Path | None, out: Path, tmp: Path,

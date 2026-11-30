@@ -85,12 +85,14 @@ Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo 
 ```bash
 git clone https://github.com/michael-eng-ai/casa-esperta-studio.git
 cd casa-esperta-studio
-./install.sh                        # instala uv e ffmpeg (Homebrew) se faltarem, roda uv sync e cria o .env
+./install.sh                        # instala uv e ffmpeg-full (Homebrew) se faltarem, roda uv sync e cria o .env
 
 uv run studio --mock demo           # teste completo SEM chaves: gera 4 videos (1 por canal) e o relatorio de FinOps
 open output/mock/ready              # os videos prontos, com legenda e checklist
 uv run studio --mock dashboard      # painel em http://localhost:8501
 ```
+
+> **ffmpeg no Mac:** a legenda e o selo de IA usam o filtro `drawtext`, que a fórmula padrão `ffmpeg` do Homebrew não traz mais. O instalador usa o `ffmpeg-full` (keg-only, fica ao lado do seu ffmpeg) e o estúdio o encontra sozinho. Se o `ffmpeg` antigo parar de abrir depois da instalação (o brew atualiza bibliotecas compartilhadas como o x265), rode `brew upgrade ffmpeg`. Para fixar outro binário, defina `STUDIO_FFMPEG` no `.env`.
 
 ### Ligando de verdade
 
@@ -212,7 +214,7 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 42 testes: roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+uv run pytest -q          # 51 testes: roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
                           # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```

@@ -8,6 +8,7 @@ In --mock mode network adapters are simulated; ffmpeg runs for real."""
 from __future__ import annotations
 
 import base64
+import functools
 import os
 import shutil
 import subprocess
@@ -31,6 +32,11 @@ FONT_CANDIDATES = [
     "C:/Windows/Fonts/arialbd.ttf",
 ]
 IMG_EXT = (".jpg", ".jpeg", ".png", ".webp")
+# Keg-only Homebrew build with libfreetype (Apple Silicon, then Intel prefix).
+FFMPEG_FALLBACKS = [
+    "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg",
+    "/usr/local/opt/ffmpeg-full/bin/ffmpeg",
+]
 
 
 def font() -> str | None:
@@ -40,11 +46,45 @@ def font() -> str | None:
     return next((f for f in FONT_CANDIDATES if Path(f).exists()), None)
 
 
+@functools.cache
+def has_drawtext(binary: str) -> bool:
+    """Captions, on-screen text and the mandatory AI label are all burned with drawtext, so a build
+    without it cannot produce a compliant video. Cached because the answer is fixed per binary."""
+    listed = subprocess.run([binary, "-hide_banner", "-filters"], capture_output=True, text=True)
+    return any(line.split()[1:2] == ["drawtext"] for line in listed.stdout.splitlines())
+
+
 def ffmpeg_bin() -> str:
-    b = shutil.which("ffmpeg")
-    if not b:
-        raise RuntimeError("ffmpeg nao encontrado. Mac: brew install ffmpeg | Linux: apt install ffmpeg")
-    return b
+    """Pick an ffmpeg that can burn text. Homebrew's default `ffmpeg` formula no longer links freetype,
+    so the first binary on PATH may lack drawtext; the keg-only `ffmpeg-full` is tried next.
+    STUDIO_FFMPEG pins a specific binary and is never silently replaced."""
+    pinned = os.environ.get("STUDIO_FFMPEG")
+    if pinned and not Path(pinned).exists():
+        raise RuntimeError(f"STUDIO_FFMPEG aponta para um arquivo que nao existe: {pinned}")
+    candidates = [pinned] if pinned else [shutil.which("ffmpeg"), *FFMPEG_FALLBACKS]
+    installed = [c for c in candidates if c and Path(c).exists()]
+    if not installed:
+        raise RuntimeError("ffmpeg nao encontrado. Mac: brew install ffmpeg-full | Linux: apt install ffmpeg")
+    capable = next((c for c in installed if has_drawtext(c)), None)
+    if not capable:
+        raise RuntimeError(
+            "ffmpeg sem o filtro drawtext (legenda e selo de IA dependem dele): " + ", ".join(installed)
+            + ". Mac: brew install ffmpeg-full | Linux: apt install ffmpeg"
+            + " | ou aponte STUDIO_FFMPEG para um build com libfreetype.")
+    return capable
+
+
+def ffprobe_bin() -> str:
+    """Use the ffprobe shipped with the chosen ffmpeg: the one on PATH can belong to a different,
+    possibly broken build (a Homebrew upgrade of a shared codec leaves the old keg unable to load)."""
+    chosen = Path(ffmpeg_bin())
+    sibling = chosen.with_name("ffprobe" + chosen.suffix)
+    if sibling.exists():
+        return str(sibling)
+    on_path = shutil.which("ffprobe")
+    if not on_path:
+        raise RuntimeError(f"ffprobe nao encontrado ao lado de {chosen} nem no PATH.")
+    return on_path
 
 
 def run(args: list[str]) -> None:
@@ -127,7 +167,7 @@ def pcm_to_wav(pcm: bytes, out: Path, rate: int = 24000) -> None:
 
 
 def audio_seconds(path: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+    r = subprocess.run([ffprobe_bin(), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
                        capture_output=True, text=True)
     try:
         return float(r.stdout.strip())
