@@ -13,7 +13,7 @@ from .config import ConfigError, available_keys, load_settings, validate
 from .finops import add_platform, import_platform, render_text, report
 from .gateway import BudgetExceeded, Gateway
 from .metrics import ab_report, ingest_metrics, ingest_sales, record_followers
-from .pipeline import AWAIT_FINAL, AWAIT_FRAMES, Studio
+from .pipeline import AWAIT_FINAL, AWAIT_FRAMES, InvalidReply, Studio
 
 app = typer.Typer(help="Casa Esperta Studio: videos curtos com agentes, teste A/B por canal, governanca e FinOps.",
                   no_args_is_help=True)
@@ -76,7 +76,7 @@ def plan(n: int = typer.Option(1, help="Quantos temas (cada um vira 1 video por 
     s, con, st = _ctx()
     try:
         vids = st.plan(n, pillar, new)
-    except BudgetExceeded as e:
+    except (BudgetExceeded, InvalidReply) as e:
         typer.secho(str(e), fg="red")
         raise typer.Exit(3) from e
     _flush(st)
