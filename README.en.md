@@ -45,11 +45,13 @@ Estimated cost per video (50% retakes): `apresentadora` ~$0.84, the other three 
 ```bash
 git clone https://github.com/michael-eng-ai/casa-esperta-studio.git
 cd casa-esperta-studio
-./install.sh                     # installs uv + ffmpeg (Homebrew) if missing, runs uv sync, creates .env
+./install.sh                     # installs uv + ffmpeg-full (Homebrew) if missing, runs uv sync, creates .env
 uv run studio --mock demo        # full run without keys: 4 videos (one per channel) + FinOps report
 open output/mock/ready
 uv run studio --mock dashboard   # http://localhost:8501
 ```
+
+**ffmpeg on macOS:** captions and the AI label need the `drawtext` filter, which Homebrew's default `ffmpeg` formula no longer ships. The installer uses the keg-only `ffmpeg-full` (installed next to your current ffmpeg) and the studio finds it on its own. If your old `ffmpeg` stops loading afterwards (brew upgrades shared libraries such as x265), run `brew upgrade ffmpeg`. Set `STUDIO_FFMPEG` in `.env` to pin another binary.
 
 To go live, add the free keys to `.env`: `GEMINI_API_KEY` and `GROQ_API_KEY` are enough for text, cross-vendor review and voice. Optional: `ZAI_API_KEY`, Cloudflare (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) for free images, `ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` as cheap paid fallbacks. Drop product photos in `assets/stills/`. Then run:
 
@@ -111,6 +113,6 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-There are 42 tests: routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
+There are 51 tests: routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
 
 MIT License.

@@ -11,15 +11,31 @@ if ! command -v uv >/dev/null 2>&1; then
   export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
+# Legenda e selo de IA usam o filtro drawtext. A formula padrao `ffmpeg` do Homebrew nao traz mais
+# o libfreetype, entao no Mac o build certo e o `ffmpeg-full` (keg-only: fica ao lado do seu ffmpeg).
+# O brew pode atualizar bibliotecas compartilhadas (x265 etc.); se o ffmpeg antigo parar de abrir
+# depois disso, rode `brew upgrade ffmpeg`.
+has_drawtext() {
+  local filters
+  filters="$("$1" -hide_banner -filters 2>/dev/null || true)"
+  case "$filters" in *" drawtext "*) return 0 ;; *) return 1 ;; esac
+}
+
+ffmpeg_ok=0
+for candidate in "${STUDIO_FFMPEG:-}" "$(command -v ffmpeg || true)" \
+                 /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg /usr/local/opt/ffmpeg-full/bin/ffmpeg; do
+  if [ -n "$candidate" ] && [ -x "$candidate" ] && has_drawtext "$candidate"; then ffmpeg_ok=1; break; fi
+done
+
+if [ "$ffmpeg_ok" -eq 0 ]; then
   if command -v brew >/dev/null 2>&1; then
-    say "Instalando ffmpeg com Homebrew..."
-    brew install ffmpeg
+    say "Instalando ffmpeg-full com Homebrew (build com drawtext)..."
+    brew install ffmpeg-full
   elif command -v apt-get >/dev/null 2>&1; then
     say "Instalando ffmpeg com apt..."
     sudo apt-get update && sudo apt-get install -y ffmpeg
   else
-    echo "Instale o ffmpeg (https://ffmpeg.org/download.html) e rode de novo."; exit 1
+    echo "Instale um ffmpeg com o filtro drawtext (https://ffmpeg.org/download.html) e rode de novo."; exit 1
   fi
 fi
 
