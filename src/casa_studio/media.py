@@ -271,8 +271,7 @@ def gemini_omni(cand: dict, image: Path, prompt: str, seconds: float, out: Path)
 
 
 # ============================================================================ public API (routed)
-def _stills_for(topic_id: int | None, pillar: str | None, shot: int) -> Path | None:
-    base = Path(os.environ.get("STUDIO_STILLS", "assets/stills"))
+def _stills_for(base: Path, topic_id: int | None, pillar: str | None, shot: int) -> Path | None:
     for d in [base / f"v{topic_id:03d}" if topic_id else None, base / str(topic_id) if topic_id else None,
               base / pillar if pillar else None]:
         if d and d.is_dir():
@@ -287,9 +286,9 @@ def generate_image(gw: Gateway, channel: str, route: str, prompt: str, out: Path
     def run_one(cand):
         a = cand["adapter"]
         if a == "local_stills":
-            src = _stills_for(topic_id, pillar, shot)
+            src = _stills_for(gw.s.stills_dir, topic_id, pillar, shot)
             if not src:
-                raise Unavailable("sem fotos em assets/stills/<tema|pilar>/")
+                raise Unavailable(f"sem fotos em {gw.s.stills_dir}/<tema|pilar>/")
             shutil.copy(src, out.with_suffix(src.suffix))
             if out.with_suffix(src.suffix) != out:
                 run([ffmpeg_bin(), "-y", "-v", "error", "-i", str(out.with_suffix(src.suffix)), str(out)])

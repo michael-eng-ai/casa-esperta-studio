@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from .config import Settings
@@ -14,7 +13,7 @@ def _pick(gw, route: str, est_tokens: int = 0, units: float = 1) -> tuple[dict |
     """(expected candidate = first usable now, worst-case paid candidate)."""
     expected, paid = None, None
     for cand, skip in gw.candidates(route, est_tokens=est_tokens, units=units):
-        if cand.get("adapter") == "local_stills" and not _has_stills():
+        if cand.get("adapter") == "local_stills" and not _has_stills(gw.s.stills_dir):
             skip = "sem fotos em assets/stills"
         if not skip and expected is None:
             expected = cand
@@ -23,8 +22,7 @@ def _pick(gw, route: str, est_tokens: int = 0, units: float = 1) -> tuple[dict |
     return expected, paid
 
 
-def _has_stills() -> bool:
-    base = Path(os.environ.get("STUDIO_STILLS", "assets/stills"))
+def _has_stills(base: Path) -> bool:
     return base.is_dir() and any(p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") for p in base.rglob("*"))
 
 

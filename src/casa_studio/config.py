@@ -93,6 +93,13 @@ class Settings:
         return ROOT / os.environ.get("STUDIO_DB", "data/studio.db")
 
     @property
+    def stills_dir(self) -> Path:
+        """Anchored at the project root like the database and the output folder: resolved against the
+        current directory, a run started elsewhere finds no photos and silently falls back to image
+        generation."""
+        return ROOT / os.environ.get("STUDIO_STILLS", "assets/stills")
+
+    @property
     def output_dir(self) -> Path:
         base = ROOT / os.environ.get("STUDIO_OUTPUT", "output")
         return base / "mock" if self.mock else base
