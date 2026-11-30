@@ -26,12 +26,30 @@ AWAIT_FRAMES, FRAMES_OK, AWAIT_FINAL, READY, REJECTED = (
     "awaiting_frame_approval", "frames_approved", "awaiting_final_approval", "ready_to_post", "rejected")
 
 
+JSON_ATTEMPTS = 2  # one retry: small free models miss the format now and then, a third miss is a pattern
+
+
+class InvalidReply(ValueError):
+    """The model answered, but not with the single JSON object every agent prompt asks for."""
+
+
 def parse_json(text: str) -> dict:
     start = text.find("{")
     end = text.rfind("}")
     if start == -1 or end == -1:
-        raise ValueError("resposta do modelo sem JSON")
-    return json.loads(text[start : end + 1])
+        raise InvalidReply("resposta do modelo sem JSON")
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError as e:
+        raise InvalidReply(f"resposta do modelo com JSON invalido ({e.msg})") from e
+
+
+def is_json_object(text: str) -> bool:
+    try:
+        parse_json(text)
+    except InvalidReply:
+        return False
+    return True
 
 
 @dataclass
@@ -43,6 +61,18 @@ class Studio:
 
     def say(self, msg: str) -> None:
         self.log.append(msg)
+
+    def ask_json(self, agent: str, system: str, user: str, **routing) -> dict:
+        """Every agent must answer with one JSON object. A malformed reply is asked again instead of
+        being cached, and after JSON_ATTEMPTS the caller decides what to skip."""
+        problem = ""
+        for _ in range(JSON_ATTEMPTS):
+            reply = self.gw.complete(agent, system, user, accept=is_json_object, **routing)
+            try:
+                return parse_json(reply)
+            except InvalidReply as e:
+                problem = str(e)
+        raise InvalidReply(f"{agent}: {JSON_ATTEMPTS} tentativas sem JSON valido ({problem})")
 
     # ------------------------------------------------------------------ plan
     def plan(self, n: int = 1, pillar: str | None = None, new: bool = False) -> list[str]:
@@ -64,9 +94,9 @@ class Studio:
         if len(topics) < n:
             pil = pillar or self.s.pillars[len(topics) % len(self.s.pillars)]
             used = [r["title"] for r in db.rows(self.con, "SELECT title FROM topics")]
-            reply = self.gw.complete("garimpo", prompts.GARIMPO,
-                                     f"PILAR: {pil}\nQUANTIDADE: {n - len(topics)}\nJA USADOS: {used[-30:]}")
-            for t in parse_json(reply).get("topics", [])[: n - len(topics)]:
+            reply = self.ask_json("garimpo", prompts.GARIMPO,
+                                  f"PILAR: {pil}\nQUANTIDADE: {n - len(topics)}\nJA USADOS: {used[-30:]}")
+            for t in reply.get("topics", [])[: n - len(topics)]:
                 cur = self.con.execute(
                     "INSERT OR IGNORE INTO topics(title,pillar,future_product,angle,status,source,created_ts)"
                     " VALUES (?,?,?,?,?,?,?)",
@@ -150,6 +180,8 @@ class Studio:
                     break  # global or agent cap: stop the whole batch
             except NoProvider as e:
                 self.say(f"{v['id']}: {e}")
+            except InvalidReply as e:
+                self.say(f"{v['id']}: {e}; o video fica na fila para a proxima rodada")
         return touched
 
     def write_script(self, v: dict) -> None:
@@ -158,23 +190,21 @@ class Studio:
         user = (f"TEMA: {v['title']}\nPILAR: {v['pillar']}\nPRODUTO_FUTURO: {v['future_product']}\n"
                 f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nMODELO_DE_ROTEIRO:\n{ch['script_template']}\n"
                 f"GANCHOS_DO_CANAL: {ch.get('hook_bank')}\nCORTES: {n_shots}\nFASE: {self.s.phase}")
-        draft = parse_json(self.gw.complete("lina", prompts.LINA, user, channel=v["channel"],
-                                            video_id=v["id"], tier="draft"))
+        draft = self.ask_json("lina", prompts.LINA, user, channel=v["channel"], video_id=v["id"], tier="draft")
         writer_family = self.gw.last.get("family")
         issues = check_script(draft, self.s.phase)
-        review = parse_json(self.gw.complete(
+        review = self.ask_json(
             "revisor", prompts.REVISOR,
             f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nROTEIRO:\n{json.dumps(draft, ensure_ascii=False)}\n"
             f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review",
-            exclude_families={writer_family} if writer_family else None))
+            exclude_families={writer_family} if writer_family else None)
         review["_reviewer"] = self.gw.last.get("key")
         review["_writer_family"] = writer_family
         # final polish with the stronger model only now (routing policy), using reviewer + rule feedback
         final_user = (user + f"\nRASCUNHO:\n{json.dumps(draft, ensure_ascii=False)}\n"
                       f"REVISAO: {json.dumps(review, ensure_ascii=False)}\nREGRAS_VIOLADAS: {issues}\n"
                       "Entregue a versao final corrigida.")
-        final = parse_json(self.gw.complete("lina", prompts.LINA, final_user, channel=v["channel"],
-                                            video_id=v["id"], tier="final"))
+        final = self.ask_json("lina", prompts.LINA, final_user, channel=v["channel"], video_id=v["id"], tier="final")
         final_issues = check_script(final, self.s.phase)
         status = NEEDS_FIX if final_issues else SCRIPTED
         self._set(v["id"], script_json=db.jdump(final), status=status,
@@ -186,11 +216,11 @@ class Studio:
         ch = self.s.channels[v["channel"]]
         script = db.jload(v["script_json"], {})
         shots = ch["shots"]
-        reply = parse_json(self.gw.complete(
+        reply = self.ask_json(
             "visual", prompts.VISUAL,
             f"TEMA: {v['title']}\nPILAR: {v['pillar']}\nCANAL: {v['channel']}\nESTILO: {ch['style']}\n"
             f"CORTES: {len(shots)}\nTIPOS: {[s['kind'] for s in shots]}\nROTEIRO: {json.dumps(script, ensure_ascii=False)}",
-            channel=v["channel"], video_id=v["id"]))
+            channel=v["channel"], video_id=v["id"])
         prompts_by_shot = {int(f.get("shot", i)): f["prompt"] for i, f in enumerate(reply.get("frames", []))}
         d = self.vdir(v["id"]) / "frames"
         d.mkdir(exist_ok=True)

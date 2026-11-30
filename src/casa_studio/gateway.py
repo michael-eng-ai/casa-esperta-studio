@@ -295,7 +295,9 @@ class Gateway:
 
     def complete(self, agent: str, system: str, user: str, *, channel: str | None = None,
                  video_id: str | None = None, tier: str = "draft", exclude_families: set[str] | None = None,
-                 route: str | None = None) -> str:
+                 route: str | None = None, accept: Callable[[str], bool] | None = None) -> str:
+        """accept decides whether a reply is worth keeping. A reply the caller cannot use is still paid
+        for and recorded, but caching it would replay the same failure on every later run for free."""
         downgraded = False
         if route is None:
             route, downgraded = self.route_for(agent, tier, channel)
@@ -306,6 +308,10 @@ class Gateway:
         key = hashlib.sha256(f"{route}\x00{system}\x00{user}".encode()).hexdigest()
         if cache_on:
             hit = self.con.execute("SELECT response, model FROM llm_cache WHERE key=?", (key,)).fetchone()
+            if hit and accept is not None and not accept(hit[0]):
+                self.con.execute("DELETE FROM llm_cache WHERE key=?", (key,))  # stored before replies were checked
+                self.con.commit()
+                hit = None
             if hit:
                 self.record(kind="llm", channel=channel, agent=agent, model=hit[1], tier=tier, video_id=video_id,
                             status="cache_hit", cost_usd=0.0, price_source="cache", route=route, billing="local")
@@ -323,6 +329,8 @@ class Gateway:
                                 est_tokens=est_in + max_tokens, units=0,
                                 est_cost_fn=lambda c: self.llm_price(c, est_in, max_tokens), run_fn=run,
                                 exclude_families=exclude_families)
+        if accept is not None and not accept(text):
+            return text
         self.con.execute("INSERT OR REPLACE INTO llm_cache VALUES (?,?,?,?,?,?)",
                          (key, self.last.get("candidate", {}).get("model"), text, 0, 0,
                           db.now().isoformat(timespec="seconds")))
