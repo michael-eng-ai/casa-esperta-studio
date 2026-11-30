@@ -71,8 +71,10 @@ class Studio:
                     "INSERT OR IGNORE INTO topics(title,pillar,future_product,angle,status,source,created_ts)"
                     " VALUES (?,?,?,?,?,?,?)",
                     (t["title"], t.get("pillar", pil), t.get("future_product"), t.get("angle"), "queued", "garimpo", _ts()))
-                if cur.lastrowid:
+                if cur.rowcount:  # an ignored duplicate leaves lastrowid at the connection's previous insert
                     topics.append(cur.lastrowid)
+                else:
+                    self.say(f"tema '{t['title']}' ja estava na fila; ignorado")
         vids = []
         for tid in topics:
             for ch in self.s.active_channels:
