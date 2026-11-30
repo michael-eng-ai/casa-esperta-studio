@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -45,9 +46,15 @@ Responder = Callable[[str, str, str], str]  # (agent, system, user) -> text  (mo
 BILLING_RANK = {"local": 0, "free": 0, "paid": 1}  # free and local keep the order written in the route
 
 
-def _is_daily(msg: str) -> bool:
-    m = msg.lower().replace("_", "").replace(" ", "")
-    return any(k in m for k in ("perday", "requestsperday", "rpd", "tokensperday", "daily", "quotaexceeded"))
+# "per day" in any spelling (per_day, PerDay, per-day), the RPD/TPD acronyms as whole words, or "daily".
+_DAILY_MARKERS = re.compile(r"per[\s_-]*day|\b(rpd|tpd|daily)\b", re.IGNORECASE)
+
+
+def is_daily_limit(msg: str) -> bool:
+    """Only an explicit daily marker means "wait for the reset". Anything else gets the short cooldown:
+    guessing "daily" for a per-minute 429 drops a free tier for the rest of the day, while the opposite
+    mistake only costs one more free 429 a minute later."""
+    return bool(_DAILY_MARKERS.search(msg))
 
 
 class Gateway:
@@ -345,7 +352,7 @@ class Gateway:
                                       messages=[sys_msg, {"role": "user", "content": user}],
                                       metadata={"studio_gateway": True}, num_retries=0, **kwargs)
         except litellm.RateLimitError as e:
-            raise RateLimited(str(e)[:300], per_day=_is_daily(str(e))) from e
+            raise RateLimited(str(e)[:300], per_day=is_daily_limit(str(e))) from e
         except (litellm.AuthenticationError, litellm.NotFoundError, litellm.PermissionDeniedError) as e:
             raise Unavailable(f"{type(e).__name__}: {str(e)[:160]}") from e
         text = resp.choices[0].message.content or ""
