@@ -161,7 +161,11 @@ def ingest(path: Path, channel: str = typer.Option(..., help="Canal dono da expo
            kind: str = typer.Option("metrics", help="metrics (TikTok Studio) | sales (TikTok Shop afiliado)")):
     """Importa CSV do TikTok Studio (metricas) ou do TikTok Shop (comissoes)."""
     s, con, st = _ctx()
-    res = ingest_metrics(con, path, channel) if kind == "metrics" else ingest_sales(con, path, channel)
+    try:
+        res = ingest_metrics(con, path, channel) if kind == "metrics" else ingest_sales(con, path, channel)
+    except ValueError as e:  # unknown columns or an unreadable date: nothing was imported
+        typer.secho(f"Importacao cancelada: {e}", fg="red")
+        raise typer.Exit(2) from e
     typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
 
 

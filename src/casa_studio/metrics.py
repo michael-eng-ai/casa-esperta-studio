@@ -10,6 +10,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 
 from . import db
@@ -73,6 +74,31 @@ def _num(v) -> float:
         return float(s) * mult
     except ValueError:
         return 0.0
+
+
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
+_SHORT_DATE = re.compile(r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})(?!\d)")
+
+
+def iso_date(raw: str | None) -> str:
+    """Reports group by the YYYY-MM prefix, so a date kept as typed in the export (20/12/2026) falls
+    out of every month. Short dates are read day-first, the Brazilian convention, unless only
+    month-first is a valid date. Empty stays empty; anything unreadable raises."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    try:
+        if m := _ISO_DATE.match(text):
+            year, month, day = (int(g) for g in m.groups())
+        elif m := _SHORT_DATE.match(text):
+            first, second, year = (int(g) for g in m.groups())
+            year += 2000 if year < 100 else 0
+            day, month = (second, first) if second > 12 >= first else (first, second)
+        else:
+            raise ValueError(text)
+        return date(year, month, day).isoformat()
+    except ValueError:
+        raise ValueError(f"data nao reconhecida: {text!r} (use AAAA-MM-DD ou DD/MM/AAAA)") from None
 
 
 def _map(header: list[str], aliases: dict) -> dict[str, str]:
@@ -139,19 +165,22 @@ def ingest_sales(con: sqlite3.Connection, path: Path, channel: str) -> dict:
     m = _map(list(rows[0].keys()), SALES_ALIASES)
     if "commission_brl" not in m:
         raise ValueError(f"nao achei a coluna de comissao em {path.name}; colunas: {list(rows[0].keys())}")
-    n = 0
-    for i, r in enumerate(rows):
+    sales = []
+    for i, r in enumerate(rows):  # read every row before writing: a bad date must not leave half a file imported
         g = {f: r.get(col) for f, col in m.items()}
         order = (g.get("order_id") or f"{path.name}:{i}").strip()
-        con.execute(
-            "INSERT OR REPLACE INTO sales(channel,video_id,order_id,date,product,gmv_brl,commission_brl,status,source_file)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
-            (channel, (g.get("video_id") or "").strip() or None, order, (g.get("date") or "").strip(),
-             (g.get("product") or "").strip(), _num(g.get("gmv_brl")), _num(g.get("commission_brl")),
-             (g.get("status") or "").strip(), path.name))
-        n += 1
+        try:
+            sold_on = iso_date(g.get("date"))
+        except ValueError as e:
+            raise ValueError(f"{path.name} linha {i + 2}: {e}") from e
+        sales.append((channel, (g.get("video_id") or "").strip() or None, order, sold_on,
+                      (g.get("product") or "").strip(), _num(g.get("gmv_brl")), _num(g.get("commission_brl")),
+                      (g.get("status") or "").strip(), path.name))
+    con.executemany(
+        "INSERT OR REPLACE INTO sales(channel,video_id,order_id,date,product,gmv_brl,commission_brl,status,source_file)"
+        " VALUES (?,?,?,?,?,?,?,?,?)", sales)
     con.commit()
-    return {"rows": n, "columns": m}
+    return {"rows": len(sales), "columns": m}
 
 
 def record_followers(con: sqlite3.Connection, channel: str, count: int, date: str | None = None) -> None:
