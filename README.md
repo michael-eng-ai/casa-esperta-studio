@@ -4,7 +4,7 @@
 
 Estúdio local de vídeos curtos para o TikTok com agentes de IA, feito para **gastar o mínimo**: usa primeiro as camadas grátis dos provedores diretos (Gemini, Groq, Z.ai, Cloudflare), suas próprias fotos e o ffmpeg, e só paga quando não tem alternativa. Ele roda **3 ou 4 canais do mesmo nicho (Casa Esperta)** com **estilos e roteiros diferentes** para testar qual formato o público prefere, e passa **toda chamada de LLM e de geração de vídeo por um único gateway** com orçamento, limites, alertas e relatório de FinOps. O mesmo painel mostra métricas dos vídeos, comissões e ROI.
 
-- **Só provedores diretos, grátis primeiro:** nada de revendedor/agregador (fal.ai, OpenRouter). O roteador tenta a camada grátis, respeita os limites por minuto e por dia, e em caso de 429 troca sozinho para o próximo provedor. As chaves ficam só no `.env` (nunca vão pro git).
+- **Só provedores diretos, grátis primeiro:** nada de revendedor/agregador (fal.ai, OpenRouter). O roteador tenta a camada grátis, respeita os limites por minuto e por dia, e em caso de 429 ou de instabilidade do provedor (erro 5xx, timeout) troca sozinho para o próximo provedor. As chaves ficam só no `.env` (nunca vão pro git).
 - **Canais a US$0:** `maos_macro`, `curiosidade` e `lista_3_achados` rodam sem gastar nada (foto real ou FLUX grátis + movimento de câmera no ffmpeg + voz grátis + LLM grátis).
 - **Governança de tokens:** cada chamada é registrada (canal, agente, provedor, modelo, tokens, custo em US$ e R$, vídeo). Limite por dia e por mês, por canal, por agente e global. Ao chegar em 80% há um alerta, e a chamada que passaria do teto é **bloqueada**.
 - **Teste A/B justo:** cada tema da fila vira 1 vídeo em **cada** canal. Mesmo assunto, formato diferente.

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import httpx
 
-from .gateway import Gateway, RateLimited, Unavailable
+from .gateway import Gateway, Overloaded, RateLimited, Unavailable
 
 W, H, FPS = 1080, 1920, 30
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -125,6 +125,8 @@ def _raise_for(r: httpx.Response, who: str, billing: str = "free") -> None:
     if r.status_code == 400 and ("billing" in r.text.lower() or "free tier" in r.text.lower()
                                  or "not available" in r.text.lower()):
         raise Unavailable(f"{who}: exige faturamento ativo ({r.text[:120]})")
+    if r.status_code >= 500:
+        raise Overloaded(f"{who}: HTTP {r.status_code} {r.text[:200]}")
     r.raise_for_status()
 
 

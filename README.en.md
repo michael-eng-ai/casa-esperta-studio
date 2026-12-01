@@ -4,7 +4,7 @@
 
 A local short-video studio for TikTok, run by AI agents and built to **spend as little as possible**: it uses the free tiers of direct providers (Gemini, Groq, Z.ai, Cloudflare), your own product photos and ffmpeg first, and pays only when there is no free option. It runs **3–4 channels in the same niche ("Casa Esperta": home finds, tricks and curiosities)**, each with its **own style and script format**, to A/B test which format the audience prefers. **Every LLM call and every paid generation call goes through one gateway** with budgets, hard caps, soft alerts and a FinOps report. The same dashboard shows video metrics, affiliate commissions and ROI.
 
-- **Direct providers only, free first:** no resellers or aggregators (fal.ai, OpenRouter). The router tries free tiers first, respects per-minute and per-day limits, and on a 429 falls back to the next provider automatically. Keys live only in `.env` (never committed).
+- **Direct providers only, free first:** no resellers or aggregators (fal.ai, OpenRouter). The router tries free tiers first, respects per-minute and per-day limits, and on a 429 or a provider outage (5xx, timeout) falls back to the next provider automatically. Keys live only in `.env` (never committed).
 - **$0 channels:** `maos_macro`, `curiosidade` and `lista_3_achados` run at $0 (real photo or free FLUX + ffmpeg camera motion + free TTS + free LLM tiers).
 - **Token governance:** every call is logged (channel, agent, provider, model, tokens, USD/BRL cost, video). There are daily and monthly caps per channel, per agent and globally. You get a soft alert at 80%, and any call that would exceed a cap is **blocked**.
 - **Fair A/B test:** each queued topic becomes one video in **every** channel. Same topic, different format.

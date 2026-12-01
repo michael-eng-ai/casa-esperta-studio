@@ -38,6 +38,14 @@ class Unavailable(RuntimeError):
     """Candidate cannot serve this request (no stills on disk, optional package missing, auth error...)."""
 
 
+class Overloaded(Unavailable):
+    """Provider is reachable but cannot serve right now (HTTP 5xx, timeout, dropped connection).
+
+    Kept apart from Unavailable because it is temporary: the candidate rests for a short while instead of
+    being retried on every call of the round, and the failed attempt is written to the ledger so an
+    unstable provider shows up in the report."""
+
+
 class NoProvider(RuntimeError):
     pass
 
@@ -225,7 +233,7 @@ class Gateway:
             elif exclude_families and c.get("family") in exclude_families:
                 reason = f"mesmo fabricante do autor ({c.get('family')})"
             elif self.cooling(c):
-                reason = "em resfriamento apos 429"
+                reason = "em resfriamento (limite ou instabilidade do provedor)"
             else:
                 ok, why = self.quota_ok(c, est_tokens, units)
                 reason = "" if ok else why
@@ -269,6 +277,12 @@ class Gateway:
                 self.record(**base, status="rate_limited", cost_usd=0.0, note=str(e)[:300])
                 self.messages.append(f"{cand['key']}: limite do provedor (429) -> tentando o proximo")
                 errors.append(f"{cand['key']}: 429 ({str(e)[:160]})")
+                continue
+            except Overloaded as e:
+                self.cooldown(cand, per_day=False, reason=str(e))
+                self.record(**base, status="error", cost_usd=0.0, note=str(e)[:300])
+                self.messages.append(f"{cand['key']}: provedor indisponivel no momento -> tentando o proximo")
+                errors.append(f"{cand['key']}: indisponivel ({str(e)[:160]})")
                 continue
             except Unavailable as e:
                 errors.append(f"{cand['key']}: {e}")
@@ -363,6 +377,9 @@ class Gateway:
             raise RateLimited(str(e)[:300], per_day=is_daily_limit(str(e))) from e
         except (litellm.AuthenticationError, litellm.NotFoundError, litellm.PermissionDeniedError) as e:
             raise Unavailable(f"{type(e).__name__}: {str(e)[:160]}") from e
+        except (litellm.ServiceUnavailableError, litellm.InternalServerError, litellm.BadGatewayError,
+                litellm.APIConnectionError, litellm.Timeout) as e:
+            raise Overloaded(f"{type(e).__name__}: {str(e)[:300]}") from e
         text = resp.choices[0].message.content or ""
         usage = getattr(resp, "usage", None)
         tin = int(getattr(usage, "prompt_tokens", 0) or 0)

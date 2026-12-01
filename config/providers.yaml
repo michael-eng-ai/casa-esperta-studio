@@ -1,7 +1,7 @@
 # ROTEAMENTO: para cada tarefa, a lista de candidatos (chaves de config/prices.yaml).
 # policy.order = free_first: gratis/local primeiro (na ordem escrita aqui), depois pagos do mais barato ao mais caro,
 # e por ultimo os marcados last_resort (ex.: silencio),
-# pula candidato sem chave no .env, em resfriamento (recebeu 429) ou com a cota gratis do dia/minuto esgotada,
+# pula candidato sem chave no .env, em resfriamento (recebeu 429 ou erro 5xx) ou com a cota gratis do dia/minuto esgotada,
 # e cai para o proximo automaticamente. Use "as_listed" para respeitar a ordem exata abaixo.
 policy:
   order: free_first
