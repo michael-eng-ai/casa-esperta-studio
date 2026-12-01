@@ -40,7 +40,7 @@ def test_message_naming_a_daily_quota_waits_for_the_reset(message):
 
 def test_per_minute_429_cools_the_free_model_for_about_a_minute(settings, con, monkeypatch):
     settings.mock = False
-    for key in ("GEMINI_API_KEY", "GROQ_API_KEY"):
+    for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(key, "test-key")
     original = litellm.completion
 
@@ -54,7 +54,6 @@ def test_per_minute_429_cools_the_free_model_for_about_a_minute(settings, con, m
     assert Gateway(settings, con).complete("garimpo", "s", "u") == "ok"
 
     cooled = db.rows(con, "SELECT candidate, until_ts FROM cooldowns")
-    assert {row["candidate"] for row in cooled} == {"gemini-3.5-flash-lite", "gemini-flash-lite-latest",
-                                                         "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"}
+    assert {row["candidate"] for row in cooled} == {"gemini-4-hydrogen", "gemini-3.8-flash"}
     for row in cooled:
         assert datetime.fromisoformat(row["until_ts"]) - db.now() <= timedelta(minutes=2)

@@ -65,5 +65,5 @@ def test_free_calls_tracked_in_finops(settings, con):
     r = report(settings, con)
     free = {x["k"]: x for x in r["by_billing"]}["free"]
     assert free["usd"] == 0 and free["tin"] > 0 and free["shadow"] > 0 and r["saved_usd"] > 0
-    q = {x["k"]: x for x in r["free_quota"]}["gemini-3.5-flash-lite"]
+    q = {x["k"]: x for x in r["free_quota"]}["gemini-4-hydrogen"]
     assert q["rpd_used"] == 1 and q["trains_on_free"]

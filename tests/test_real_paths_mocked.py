@@ -52,9 +52,8 @@ def test_litellm_429_falls_back(real, con, monkeypatch):
     monkeypatch.delenv("ZAI_API_KEY", raising=False)
     gw = Gateway(real, con)
     assert gw.complete("garimpo", "s", "u") == "ok"
-    assert tried == ["gemini/gemini-3.5-flash-lite", "gemini/gemini-flash-lite-latest", "gemini/gemini-3.1-flash-lite",
-                     "gemini/gemini-2.5-flash-lite", "groq/openai/gpt-oss-120b"]
-    assert db.one(con, "SELECT COUNT(*) FROM cooldowns") == 4
+    assert tried == ["gemini/gemini-4-hydrogen", "gemini/gemini-3.8-flash", "anthropic/claude-haiku-5-5"]
+    assert db.one(con, "SELECT COUNT(*) FROM cooldowns") == 2
 
 
 def _transport(monkeypatch, handler):
@@ -163,3 +162,67 @@ def test_omni_free_tier_limit_zero_falls_back_to_ken_burns(real, con, monkeypatc
     rows = db.rows(con, "SELECT candidate, status, cost_usd FROM ledger ORDER BY id")
     assert [(r["candidate"], r["status"]) for r in rows] == [("gemini-omni-720p", "rate_limited"), ("ken-burns", "ok")]
     assert sum(r["cost_usd"] for r in rows) == 0
+
+
+def test_billed_but_empty_reply_is_recorded_and_falls_back(real, con, monkeypatch):
+    """Haiku 5.5 reasons before answering: with too few output tokens it can return no text yet bill the tokens."""
+    import types
+    orig = litellm.completion
+
+    def fake(**kw):
+        if kw["model"].startswith("anthropic/"):
+            assert kw["max_tokens"] >= 2000          # min_output_tokens from prices.yaml
+            msg = types.SimpleNamespace(content="")
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="length")],
+                                         usage=types.SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
+        return orig(**kw, mock_response='{"verdict":"approve","issues":[]}')
+
+    monkeypatch.setattr(litellm, "completion", fake)
+    gw = Gateway(real, con)
+    gw.complete("revisor", "sys", "roteiro", tier="review")   # writer was not Google: Claude, then Gemini
+    rows = db.rows(con, "SELECT candidate, status, cost_usd FROM ledger ORDER BY id")
+    assert rows[0]["candidate"] == "claude-haiku-5-5" and rows[0]["status"] == "failed"
+    assert rows[0]["cost_usd"] == pytest.approx((1000 * 0.10 + 2000 * 0.50) / 1e6)   # the money is not hidden
+    assert rows[1]["candidate"] == "gemini-4-hydrogen" and rows[1]["status"] == "ok"
+
+
+def test_writer_503s_fall_to_claude_and_review_goes_to_gemini(real, con, monkeypatch):
+    """Michael 01/12/2026: Hydrogen 503 -> 3.8 Flash 503 -> Claude writes; the reviewer must then be Gemini."""
+    orig = litellm.completion
+    tried = []
+    busy = {"gemini/gemini-4-hydrogen", "gemini/gemini-3.8-flash"}
+
+    def fake(**kw):
+        tried.append(kw["model"])
+        if kw["model"] in busy:
+            raise litellm.ServiceUnavailableError("503 high demand", llm_provider="gemini", model=kw["model"])
+        return orig(**kw, mock_response="ok")
+
+    monkeypatch.setattr(litellm, "completion", fake)
+    gw = Gateway(real, con)
+    gw.complete("lina", "s", "u", tier="draft")
+    assert tried == ["gemini/gemini-4-hydrogen", "gemini/gemini-3.8-flash", "anthropic/claude-haiku-5-5"]
+    assert gw.last["family"] == "anthropic"
+    # Gemini is back: the review (excluding the writer's family) goes to Hydrogen, never to Claude
+    busy.clear()
+    con.execute("DELETE FROM cooldowns"); con.commit()
+    tried.clear()
+    gw.complete("revisor", "s", "roteiro", tier="review", exclude_families={"anthropic"})
+    assert tried == ["gemini/gemini-4-hydrogen"]
+
+
+def test_empty_stop_reply_falls_through(real, con, monkeypatch):
+    import types
+    orig = litellm.completion
+
+    def fake(**kw):
+        if kw["model"] == "gemini/gemini-4-hydrogen":
+            msg = types.SimpleNamespace(content="")
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="stop")],
+                                         usage=types.SimpleNamespace(prompt_tokens=10, completion_tokens=0))
+        return orig(**kw, mock_response="ok")
+
+    monkeypatch.setattr(litellm, "completion", fake)
+    gw = Gateway(real, con)
+    assert gw.complete("lina", "s", "u", tier="draft") == "ok"
+    assert gw.last["key"] == "gemini-3.8-flash"

@@ -158,6 +158,19 @@ def approve(video_id: str = typer.Argument(None), gate: str = typer.Option(None,
 
 
 @app.command()
+def preview(video_id: str):
+    """TESTE: monta preview_NAO_APROVADO.mp4 de um video que aguarda a aprovacao dos quadros, sem aprovar nada."""
+    s, con, st = _ctx()
+    try:
+        r = st.preview(video_id)
+        val = r["validation"]
+        typer.echo(f"{video_id}: {r['file']} | validador {'ok' if val['ok'] else 'reprovou: ' + ', '.join(val['failed'])}")
+    except ValueError as e:
+        typer.secho(str(e), fg="red")
+    _flush(st)
+
+
+@app.command()
 def ingest(path: Path, channel: str = typer.Option(..., help="Canal dono da exportacao."),
            kind: str = typer.Option("metrics", help="metrics (TikTok Studio) | sales (TikTok Shop afiliado)")):
     """Importa CSV do TikTok Studio (metricas) ou do TikTok Shop (comissoes)."""

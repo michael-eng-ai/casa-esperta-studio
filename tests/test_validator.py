@@ -146,3 +146,48 @@ def test_bad_question_config_is_rejected(settings):
     settings.agents["validador"]["questions"]["portuguese_natural"]["pass"] = ["nao-existe"]
     with pytest.raises(ConfigError, match="portuguese_natural"):
         validate(settings)
+
+
+def test_needs_fix_rewrite_carries_the_failure_reasons(settings, studio, con):
+    """Regression (real e2e 01/12/2026): a needs_fix video was re-scripted with the identical prompt, so the LLM
+    cache returned the same script and the validator failed it the same way again."""
+    _one_channel(settings)
+    studio.gw.decision_responder = _failing("product_shown")
+    (vid,) = studio.plan(1)
+    studio.write_script(studio.video(vid))
+    assert studio.video(vid)["status"] == NEEDS_FIX
+    seen = []
+    orig = studio.gw.responder
+
+    def spy(agent, system, user):
+        seen.append(user)
+        return orig(agent, system, user)
+
+    studio.gw.responder = spy
+    studio.gw.decision_responder = None
+    studio.produce()
+    assert "TENTATIVA_ANTERIOR_REPROVADA" in seen[0] and "product_shown" in seen[0]
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='cache_hit' AND agent='lina' AND tier='draft'") == 0
+    assert studio.video(vid)["status"] != NEEDS_FIX
+
+
+def test_review_skipped_when_only_the_writers_maker_is_left(settings, studio, con, monkeypatch):
+    """Writer on Claude and both Gemini reviewers down: never self-review; record the skip, Decision 1 still runs."""
+    _one_channel(settings)
+    from casa_studio.gateway import NoProvider
+    orig = studio.gw.complete
+
+    def complete(agent, *a, **kw):
+        if agent == "revisor":
+            raise NoProvider("text_review: gemini-4-hydrogen 503; gemini-3.8-flash 503; claude-haiku-5-5 mesmo fabricante")
+        return orig(agent, *a, **kw)
+
+    monkeypatch.setattr(studio.gw, "complete", complete)
+    (vid,) = studio.plan(1)
+    studio.write_script(studio.video(vid))
+    v = studio.video(vid)
+    review = db.jload(v["review_json"], {})["reviewer"]
+    assert review["verdict"] == "skipped" and "outro fabricante" in review["skipped_reason"]
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE agent='revisor' AND status='skipped' AND cost_usd=0") == 1
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE agent='validador' AND status='ok'") >= 1
+    assert v["status"] == SCRIPTED

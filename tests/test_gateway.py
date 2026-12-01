@@ -13,7 +13,7 @@ def test_free_llm_call_logged_at_zero_with_tokens_and_shadow(settings, con):
     gw.complete("lina", "sys", "TEMA: x\nCANAL: apresentadora", channel="apresentadora", video_id="v1")
     row = db.rows(con, "SELECT * FROM ledger")[0]
     assert row["agent"] == "lina" and row["channel"] == "apresentadora" and row["video_id"] == "v1"
-    assert row["candidate"] == "gemini-3.5-flash-lite" and row["billing"] == "free"
+    assert row["candidate"] == "gemini-4-hydrogen" and row["billing"] == "free"
     assert row["cost_usd"] == 0 and row["tokens_in"] > 0 and row["tokens_out"] > 0 and row["shadow_usd"] > 0
 
 
@@ -34,7 +34,7 @@ def test_gemini_tier_env_switches_billing(settings, con, monkeypatch):
     gw.complete("lina", "sys", "TEMA: z", channel="apresentadora")
     row = db.rows(con, "SELECT * FROM ledger")[0]
     # writer route keeps its order (Gemini Flash-Lite first); with billing on it is charged
-    assert row["billing"] == "paid" and row["candidate"] == "gemini-3.5-flash-lite" and row["cost_usd"] > 0
+    assert row["billing"] == "paid" and row["candidate"] == "gemini-4-hydrogen" and row["cost_usd"] > 0
 
 
 def test_cache_hit_costs_zero(settings, con):
@@ -52,33 +52,33 @@ def test_429_falls_back_to_next_provider_and_cools_down(settings, con):
 
     def run_fn(cand):
         seen.append(cand["key"])
-        if cand["key"] == "gemini-3.5-flash-lite":
+        if cand["key"] == "gemini-4-hydrogen":
             raise RateLimited("429 RESOURCE_EXHAUSTED per minute")
         return "x", {"tokens_in": 10, "tokens_out": 5}
 
     out = gw._route_call("llm", "text_draft", agent="lina", channel=None, video_id=None, tier="draft",
                          est_tokens=100, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
-    assert out == "x" and seen[:2] == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+    assert out == "x" and seen[:2] == ["gemini-4-hydrogen", "gemini-3.8-flash"]
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='rate_limited'") == 1
-    assert gw.cooling(settings.candidate("gemini-3.5-flash-lite"))
+    assert gw.cooling(settings.candidate("gemini-4-hydrogen"))
     # next call skips the cooling provider entirely
     seen.clear()
     gw._route_call("llm", "text_draft", agent="lina", channel=None, video_id=None, tier="draft",
                    est_tokens=100, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
-    assert seen == ["gemini-flash-lite-latest"]
+    assert seen == ["gemini-3.8-flash"]
 
 
 def test_daily_free_quota_is_respected(settings, con):
     gw = Gateway(settings, con)
-    c = settings.candidate("gemini-3.5-flash-lite")
+    c = settings.candidate("gemini-4-hydrogen")
     c["free"]["rpd"] = 2
     gw.complete("garimpo", "s", "a")
     gw.complete("garimpo", "s", "b")
     gw.complete("garimpo", "s", "c")
     used = [r["candidate"] for r in db.rows(con, "SELECT candidate FROM ledger ORDER BY id")]
-    assert used == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+    assert used == ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.8-flash"]
     skip = dict((k["key"], why) for k, why in gw.candidates("text_draft"))
-    assert "rpd" in skip["gemini-3.5-flash-lite"]
+    assert "rpd" in skip["gemini-4-hydrogen"]
 
 
 def test_unavailable_candidate_is_skipped_and_none_left_raises(settings, con):
@@ -121,8 +121,8 @@ def test_hard_cap_blocks_paid_and_is_recorded(settings, con):
 def test_free_calls_pass_even_with_zero_budget(settings, con):
     settings.agents["revisor"]["budget"]["daily_usd"] = 0.0
     gw = Gateway(settings, con)
-    gw.complete("revisor", "s", "u", tier="review")  # Claude is blocked by the $0 cap -> falls to free Groq
-    assert gw.last["key"] == "groq-gpt-oss-120b"
+    gw.complete("revisor", "s", "u", tier="review")  # Claude is blocked by the $0 cap -> falls to free Gemini
+    assert gw.last["key"] == "gemini-4-hydrogen"
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='blocked' AND candidate='claude-haiku-5-5'") == 1
     _paid_only(settings, "text_review")
     with pytest.raises(BudgetExceeded):
@@ -159,21 +159,47 @@ def test_default_reviewer_is_claude_and_never_writer_family(settings, con):
     assert gw.last["family"] != "anthropic"
 
 
-def test_writer_chain_is_gemini_flash_lite_first(settings):
+def test_writer_chain_is_newest_gemini_first(settings):
+    """Michael 01/12/2026: Hydrogen -> 3.8 Flash -> Claude Haiku 5.5; never the Flash-Lites for writing."""
     keys = settings.providers["routes"]["text_draft"]
-    assert keys[:4] == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
-    assert "gemini-3.8-flash" not in keys and settings.providers["routes"]["text_final"][-1] == "gemini-3.8-flash"
-    assert not any(settings.candidate(k)["family"] == "anthropic" for k in keys)
+    assert keys == ["gemini-4-hydrogen", "gemini-3.8-flash", "claude-haiku-5-5"]
+    assert settings.providers["routes"]["text_final"] == keys
+    assert not any("lite" in k for k in keys)
+    assert settings.providers["routes"]["text_review"] == ["claude-haiku-5-5", "gemini-4-hydrogen", "gemini-3.8-flash"]
 
 
 def test_503_high_demand_falls_back(settings, con):
     gw = Gateway(settings, con)
 
     def run_fn(cand):
-        if cand["key"] == "gemini-3.5-flash-lite":
-            raise RateLimited("ServiceUnavailableError: 503 high demand")
+        if cand["key"] == "gemini-4-hydrogen":
+            raise RateLimited("ServiceUnavailableError: 503 high demand", overloaded=True)
         return "ok", {"tokens_in": 5, "tokens_out": 1}
 
     gw._route_call("llm", "text_final", agent="lina", channel=None, video_id=None, tier="final",
                    est_tokens=10, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
-    assert gw.last["key"] == "gemini-flash-lite-latest"
+    assert gw.last["key"] == "gemini-3.8-flash"
+    until = db.one(con, "SELECT until_ts FROM cooldowns WHERE candidate='gemini-4-hydrogen'")
+    from datetime import datetime
+    assert (datetime.fromisoformat(until) - db.now()).total_seconds() > 200   # 503 cools ~5 min, no retry storm
+
+
+def _version(model: str) -> tuple:
+    import re
+    m = re.search(r"(\d+(?:[.-]\d+)*)", model.split("/")[-1])
+    return tuple(int(x) for x in re.split(r"[.-]", m.group(1))) if m else ()
+
+
+@pytest.mark.parametrize("route", ["text_draft", "text_final", "text_review"])
+def test_newest_model_first_within_each_provider(settings, route):
+    """Michael's rule: among a provider's cheap models, the newest comes first; older ones only as fallback.
+    Lite and non-lite Gemini are compared separately (Flash-Lite is a cheaper line, placed after the full models)."""
+    seen: dict[str, tuple] = {}
+    for key in settings.providers["routes"][route]:
+        c = settings.candidate(key)
+        tier = (c["family"], "lite" if "lite" in key else "full")
+        v = _version(c["model"])
+        if tier in seen:
+            assert v <= seen[tier], f"{route}: {key} e mais novo que um modelo anterior do mesmo provedor"
+        seen[tier] = v
+    assert "claude-haiku-4-5" not in settings.providers["routes"][route]

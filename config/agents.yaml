@@ -33,7 +33,7 @@ agents:
     title: "Revisor (Claude Haiku, outro fabricante)"
     description: "Confere fatos, fidelidade ao produto real e regras de conformidade antes de ir para voce."
     route: text_review
-    max_tokens: 800
+    max_tokens: 2000          # Haiku 5.5 raciocina antes de responder; com 800 a revisao vinha cortada
     budget: {daily_usd: 0.50, monthly_usd: 5.0}
   validador:
     title: "Validador (Gemini Decision 1)"

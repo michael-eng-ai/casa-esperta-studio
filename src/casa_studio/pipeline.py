@@ -194,15 +194,31 @@ class Studio:
         user = (f"TEMA: {v['title']}\nPILAR: {v['pillar']}\nPRODUTO_FUTURO: {v['future_product']}\n"
                 f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nMODELO_DE_ROTEIRO:\n{ch['script_template']}\n"
                 f"GANCHOS_DO_CANAL: {ch.get('hook_bank')}\nCORTES: {n_shots}\nFASE: {self.s.phase}")
+        previous = self._previous_failures(v)
+        if previous:
+            # a needs_fix video is rewritten WITH the reasons it failed; without them the prompt is identical,
+            # the LLM cache returns the same script and it fails the same way forever
+            user += f"\nTENTATIVA_ANTERIOR_REPROVADA (corrija isto desde o rascunho): {previous}"
         draft = self.ask_json("lina", prompts.LINA, user, channel=v["channel"], video_id=v["id"], tier="draft")
         writer_family = self.gw.last.get("family")
         issues = check_script(draft, self.s.phase)
-        review = self.ask_json(
-            "revisor", prompts.REVISOR,
-            f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nROTEIRO:\n{json.dumps(draft, ensure_ascii=False)}\n"
-            f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review",
-            exclude_families={writer_family} if writer_family else None)
-        review["_reviewer"] = self.gw.last.get("key")
+        writer_key = self.gw.last.get("key")
+        try:
+            review = self.ask_json(
+                "revisor", prompts.REVISOR,
+                f"CANAL: {v['channel']}\nESTILO: {ch['style']}\nROTEIRO:\n{json.dumps(draft, ensure_ascii=False)}\n"
+                f"PROBLEMAS_AUTOMATICOS: {issues}", channel=v["channel"], video_id=v["id"], tier="review",
+                exclude_families={writer_family} if writer_family else None)
+            review["_reviewer"] = self.gw.last.get("key")
+        except NoProvider as e:
+            # never review with the writer's own manufacturer: skip it, say why, and let Decision 1 still check
+            reason = f"revisao pulada: nenhum revisor de outro fabricante disponivel ({e})"
+            self.gw.record(kind="llm", agent="revisor", channel=v["channel"], video_id=v["id"], tier="review",
+                           route="text_review", status="skipped", cost_usd=0.0,
+                           note=reason[:300])
+            self.say(f"{v['id']}: {reason[:200]}")
+            review = {"verdict": "skipped", "issues": [], "skipped_reason": reason, "_reviewer": None}
+        review["_writer"] = writer_key
         review["_writer_family"] = writer_family
         # final polish with the stronger model only now (routing policy), using reviewer + rule feedback
         final_user = (user + f"\nRASCUNHO:\n{json.dumps(draft, ensure_ascii=False)}\n"
@@ -235,6 +251,20 @@ class Studio:
                   post_title=final.get("caption", v["title"])[:120])
         self.say(f"{v['id']}: roteiro {'com problemas: ' + '; '.join(problems) if problems else 'ok'}")
 
+    def _previous_failures(self, v: dict) -> str:
+        if v.get("status") != NEEDS_FIX:
+            return ""
+        review = db.jload(v.get("review_json"), {}) or {}
+        parts = list(review.get("rule_issues_final") or [])
+        vals = review.get("validation") or []
+        if vals:
+            last = vals[-1]
+            parts += [f"{k}: {c.get('instructions')} (nota {c.get('value')}, minimo {c.get('threshold')})"
+                      for k, c in (last.get("checks") or {}).items() if not c.get("passed")]
+        if v.get("notes"):
+            parts.append(str(v["notes"]))
+        return "; ".join(parts)[:1500]
+
     def make_frames(self, v: dict) -> None:
         ch = self.s.channels[v["channel"]]
         script = db.jload(v["script_json"], {})
@@ -262,6 +292,32 @@ class Studio:
         self.say(f"{v['id']}: quadros prontos em {d} -> aprove com: studio approve {v['id']} --gate frames")
 
     def make_video(self, v: dict) -> None:
+        final, progress = self._render(v, self.vdir(v["id"]) / "final.mp4")
+        files = {"final": str(final), "shots": progress}
+        self._set(v["id"], files_json=db.jdump(files), status=AWAIT_FINAL)
+        self.say(f"{v['id']}: video pronto {final} -> aprove com: studio approve {v['id']} --gate final")
+
+    def preview(self, vid: str) -> dict:
+        """TEST-ONLY render while the video still waits for YOUR frame approval. It does not approve anything,
+        does not change the status and records no approval: it assembles preview_NAO_APROVADO.mp4 and runs the
+        validator's 'final' checks so you can watch the result before deciding. Paid media still goes through
+        the gateway (use STUDIO_NO_PAID_MEDIA=1 to keep it at stills + ken-burns + free TTS)."""
+        v = self.video(vid)
+        if v["status"] != AWAIT_FRAMES:
+            raise ValueError(f"{vid} esta em '{v['status']}'; preview e so para videos aguardando aprovacao dos quadros")
+        out, progress = self._render(v, self.vdir(vid) / "preview_NAO_APROVADO.mp4")
+        ch = self.s.channels[v["channel"]]
+        script = db.jload(v["script_json"], {})
+        verdict = decide(self.gw, "final", build_input("final", v["channel"], ch, script,
+                                                       caption_with_disclosure(script, ch["ai_label"])),
+                         channel=v["channel"], video_id=vid)
+        review = db.jload(v["review_json"], {})
+        review["preview_validation"] = verdict.as_dict()
+        self._set(vid, review_json=db.jdump(review), files_json=db.jdump({"preview": str(out), "shots": progress}))
+        self.say(f"{vid}: PREVIEW (nao aprovado) em {out}; status continua '{AWAIT_FRAMES}'")
+        return {"file": str(out), "validation": verdict.as_dict()}
+
+    def _render(self, v: dict, out: Path) -> tuple[Path, dict]:
         ch = self.s.channels[v["channel"]]
         script = db.jload(v["script_json"], {})
         frames = db.jload(v["frames_json"], [])
@@ -297,10 +353,7 @@ class Studio:
                     done = {**done, "voice": str(voice), "line": beat["line"]}
                     self._save_shot(v["id"], progress, i, done)
             segs.append(build_segment(shot, beat, clip, voice, tmp / f"seg{i:02d}.mp4", tmp, native_audio=native))
-        final = assemble(segs, ch["ai_label"], d / "final.mp4")
-        files = {"final": str(final), "shots": progress}
-        self._set(v["id"], files_json=db.jdump(files), status=AWAIT_FINAL)
-        self.say(f"{v['id']}: video pronto {final} -> aprove com: studio approve {v['id']} --gate final")
+        return assemble(segs, ch["ai_label"], out), progress
 
     def _save_shot(self, vid: str, progress: dict[str, dict], shot: int, done: dict) -> None:
         progress[str(shot)] = done

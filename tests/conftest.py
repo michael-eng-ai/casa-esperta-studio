@@ -16,7 +16,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("STUDIO_OUTPUT", str(tmp_path / "out"))
     monkeypatch.setenv("STUDIO_NO_LITELLM_CALLBACK", "1")
     for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY", "DEEPSEEK_API_KEY",
-              "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GEMINI_TIER", "STUDIO_FREE_ONLY"):
+              "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GEMINI_TIER", "STUDIO_FREE_ONLY", "STUDIO_NO_PAID_MEDIA"):
         monkeypatch.delenv(k, raising=False)
     yield tmp_path
     os.environ.pop("STUDIO_MOCK", None)

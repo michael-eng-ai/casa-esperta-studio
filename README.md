@@ -57,13 +57,13 @@ flowchart TD
 
 ### Provedores e roteamento (preços conferidos nas páginas oficiais em 29/11/2026)
 
-Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo com preços, cotas e links fica em `config/prices.yaml`. As rotas de texto e a da apresentadora seguem **exatamente a ordem escrita** (`keep_order`). As outras usam **grátis/local primeiro**, depois os pagos **do mais barato ao mais caro**. Ele pula quem não tem chave no `.env`, quem recebeu 429 há pouco (espera ~1 min; se o limite for diário, espera até o reset do provedor) e quem já gastou a cota grátis do dia, contada pelo próprio ledger.
+Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo com preços, cotas e links fica em `config/prices.yaml`. **Regra: dentro de cada provedor, o modelo mais novo vem primeiro**; as versões antigas só entram como reserva depois de 429/503 (há um teste que garante isso). As rotas de texto e a da apresentadora seguem **exatamente a ordem escrita** (`keep_order`). As outras usam **grátis/local primeiro**, depois os pagos **do mais barato ao mais caro**. Ele pula quem não tem chave no `.env`, quem recebeu 429 há pouco (espera ~1 min; se o limite for diário, espera até o reset do provedor) e quem já gastou a cota grátis do dia, contada pelo próprio ledger.
 
 | Rota | Ordem | Custo |
 |---|---|---|
-| `text_draft` (escritor) | Gemini 3.5 Flash-Lite → `gemini-flash-lite-latest` → 3.1 Flash-Lite → 2.5 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → DeepSeek Flash | grátis |
-| `text_final` | igual ao rascunho; Gemini 3.8 Flash só como último recurso (deu 503 por alta demanda em 01/12/2026 e precisa de muitos tokens de saída) | grátis |
-| `text_review` (revisor) | **Claude Haiku 5.5** → gpt-oss-120b (Groq) → GLM-4.7-Flash → DeepSeek, **excluindo o fabricante do rascunho** | ~US$0,0003 por roteiro |
+| `text_draft` (escritor) | **Gemini 4 Hydrogen** (o mais novo com camada grátis) → **Gemini 3.8 Flash** → **Claude Haiku 5.5** (o Claude barato mais novo). Falhou (503, 429, timeout ou resposta vazia) → pula na hora para o próximo. **Não usa mais os Flash-Lite (3.5/3.1/2.5) para escrever** | grátis no Gemini; ~US$0,001 por chamada se cair no Claude |
+| `text_final` | igual ao rascunho. Hydrogen e 3.8 Flash raciocinam (recebem no mínimo 4.096 tokens de saída). Em 01/12/2026 os dois davam 503 (alta demanda): o roteador pula na hora e não insiste nesse modelo por 5 min (`cooldown_s_on_503`). Gemini 4 Argon/Neon/Carbon não têm camada grátis e ficam fora | igual |
+| `text_review` (revisor) | **sempre de outro fabricante**: escritor Gemini → revisor **Claude Haiku 5.5**; escritor Claude → revisor **Gemini 4 Hydrogen** → **3.8 Flash**. Se nenhum servir, **a revisão é pulada** (fica no ledger como `skipped`, com o motivo) e o validador Decision 1 roda mesmo assim. Nunca revisa com o mesmo fabricante | ~US$0,0003 por roteiro no Claude; grátis no Gemini |
 | `decision` (validador) | Gemini Decision 1 (`POST /v1beta/decisions`; 0 tokens de saída) | grátis na camada grátis; pago US$0,10 por 1M tokens de entrada |
 | `image` | suas fotos (`assets/stills/`) → FLUX.1 schnell (Cloudflare, ~57/dia grátis) → Nano Banana 2 Lite (US$0,0336) → Nano Banana (US$0,039) | US$0 com fotos/FLUX |
 | `video_free` | ken-burns (movimento de câmera no ffmpeg) | US$0 |
@@ -84,7 +84,7 @@ Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo 
 | `curiosidade` | Narração "por que...?" com b-roll | TTS grátis | ken-burns | **~US$0,0003** | ~US$0,16 |
 | `lista_3_achados` | Lista rápida com "3 achados", cortes de 1,5 a 2 s | TTS grátis | ken-burns | **~US$0,0003** | ~US$0,21 |
 
-\*Pre-flight com refação de 50% dos cortes. Com `STUDIO_FREE_ONLY=1` a revisão cai na Groq grátis e o custo vira US$0 exato. Os valores supõem fotos suas em `assets/stills/` ou o FLUX grátis da Cloudflare; sem nenhum dos dois, as imagens saem pelo Nano Banana 2 Lite (~US$0,15 a US$0,20 por vídeo). A apresentadora em 360p custaria ~US$0,28. Rode `uv run studio produce --dry-run` para ver os números com as suas chaves. Para usar só 3 canais, ponha `enabled: false` em um deles.
+\*Pre-flight com refação de 50% dos cortes. Com `STUDIO_FREE_ONLY=1` só o Gemini escreve (o Claude é pago) e, como não sobra revisor de outro fabricante grátis, a revisão é pulada e registrada; o custo vira US$0 exato e o Decision 1 continua checando. Os valores supõem fotos suas em `assets/stills/` ou o FLUX grátis da Cloudflare; sem nenhum dos dois, as imagens saem pelo Nano Banana 2 Lite (~US$0,15 a US$0,20 por vídeo). A apresentadora em 360p custaria ~US$0,28. Rode `uv run studio produce --dry-run` para ver os números com as suas chaves. Para usar só 3 canais, ponha `enabled: false` em um deles.
 
 ## Início rápido no Mac (5 minutos)
 
@@ -102,7 +102,7 @@ uv run studio --mock dashboard      # painel em http://localhost:8501
 
 ### Ligando de verdade
 
-1. Abra o `.env` e preencha as chaves grátis: `GEMINI_API_KEY` ([AI Studio](https://aistudio.google.com/apikey)) e `GROQ_API_KEY` ([console.groq.com](https://console.groq.com/keys)) já bastam para texto, revisão cruzada e voz. Opcionais: `ZAI_API_KEY` (GLM grátis), `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (imagens grátis), `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (reserva paga e barata).
+1. Abra o `.env` e preencha as chaves grátis: `GEMINI_API_KEY` ([AI Studio](https://aistudio.google.com/apikey)) e `ANTHROPIC_API_KEY` (Claude Haiku 5.5: reserva do escritor e revisor cruzado, centavos) bastam para texto, revisão cruzada e voz. Opcionais: `ZAI_API_KEY` (GLM grátis), `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (imagens grátis), `GROQ_API_KEY` / `DEEPSEEK_API_KEY` (ficam configuradas para outras rotas, mas não entram na rota de texto).
 2. Coloque fotos reais dos produtos em `assets/stills/` (veja o `LEIA-ME.md` lá). Para voz offline: `uv sync --extra kokoro` ou `uv sync --extra freetts`.
 3. Os preços mudam: confira os links `source:` em `config/prices.yaml`.
 4. Ajuste os orçamentos em `config/channels.yaml`, `config/agents.yaml` e `config/budgets.yaml`.
@@ -239,7 +239,7 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 92 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+uv run pytest -q          # 103 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
                           # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```

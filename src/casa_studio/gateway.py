@@ -29,13 +29,19 @@ class BudgetExceeded(RuntimeError):
 class RateLimited(RuntimeError):
     """Provider said 429 / quota exhausted. per_day=True means wait for the daily reset."""
 
-    def __init__(self, msg: str, per_day: bool = False):
+    def __init__(self, msg: str, per_day: bool = False, overloaded: bool = False):
         super().__init__(msg)
         self.per_day = per_day
+        self.overloaded = overloaded  # 503 "high demand": longer cooldown (policy.cooldown_s_on_503)
 
 
 class Unavailable(RuntimeError):
-    """Candidate cannot serve this request (no stills on disk, optional package missing, auth error...)."""
+    """Candidate cannot serve this request (no stills on disk, optional package missing, auth error...).
+    usage (tokens_in/tokens_out) is set when the provider already billed the call (e.g. empty MAX_TOKENS reply)."""
+
+    def __init__(self, msg: str, usage: dict | None = None):
+        super().__init__(msg)
+        self.usage = usage
 
 
 class NoProvider(RuntimeError):
@@ -203,8 +209,10 @@ class Gateway:
         r = self.con.execute("SELECT until_ts FROM cooldowns WHERE candidate=?", (cand["key"],)).fetchone()
         return bool(r and r[0] > db.now().isoformat(timespec="seconds"))
 
-    def cooldown(self, cand: dict, per_day: bool, reason: str) -> None:
-        if per_day:
+    def cooldown(self, cand: dict, per_day: bool, reason: str, overloaded: bool = False) -> None:
+        if overloaded and not per_day:
+            until = db.now() + timedelta(seconds=int(self.s.providers.get("policy", {}).get("cooldown_s_on_503", 300)))
+        elif per_day:
             until = self._next_reset(cand).astimezone().replace(tzinfo=None)
         else:
             until = db.now() + timedelta(seconds=int(self.s.providers.get("policy", {}).get("cooldown_s_on_429", 65)))
@@ -217,10 +225,13 @@ class Gateway:
         """Ordered (candidate, skip_reason) list; skip_reason == '' means usable now."""
         out = []
         free_only = os.environ.get("STUDIO_FREE_ONLY", "").lower() in ("1", "true", "yes")
+        no_paid_media = os.environ.get("STUDIO_NO_PAID_MEDIA", "").lower() in ("1", "true", "yes")
         for c in self.ordered(route):
             reason = ""
             if free_only and self.billing(c) == "paid":
                 reason = "STUDIO_FREE_ONLY=1 (so gratis/local)"
+            elif no_paid_media and c["kind"] in ("image", "video", "tts") and self.billing(c) == "paid":
+                reason = "STUDIO_NO_PAID_MEDIA=1 (imagem/video/voz so gratis/local)"
             elif not self.has_keys(c):
                 reason = "sem chave no .env (" + ", ".join(c.get("env", [])) + ")"
             elif exclude_families and c.get("family") in exclude_families:
@@ -270,12 +281,17 @@ class Gateway:
             try:
                 result, usage = run_fn(cand)
             except RateLimited as e:
-                self.cooldown(cand, e.per_day, str(e))
+                self.cooldown(cand, e.per_day, str(e), overloaded=getattr(e, "overloaded", False))
                 self.record(**base, status="rate_limited", cost_usd=0.0, note=str(e)[:300])
                 self.messages.append(f"{cand['key']}: limite do provedor (429) -> tentando o proximo")
                 errors.append(f"{cand['key']}: 429 ({str(e)[:160]})")
                 continue
             except Unavailable as e:
+                if e.usage and kind in ("llm", "decision"):  # the provider billed it even though it is unusable
+                    paid = self.llm_price(cand, e.usage.get("tokens_in", 0), e.usage.get("tokens_out", 0))
+                    self.record(**base, status="failed", tokens_in=e.usage.get("tokens_in", 0),
+                                tokens_out=e.usage.get("tokens_out", 0), cost_usd=paid if billing == "paid" else 0.0,
+                                shadow_usd=paid, price_source="prices.yaml", note=str(e)[:300])
                 errors.append(f"{cand['key']}: {e}")
                 continue
             if kind in ("llm", "decision"):
@@ -366,21 +382,24 @@ class Gateway:
         try:
             resp = litellm.completion(model=model, max_tokens=max_tokens, temperature=0.4,
                                       messages=[sys_msg, {"role": "user", "content": user}],
-                                      metadata={"studio_gateway": True}, num_retries=0, **kwargs)
+                                      metadata={"studio_gateway": True}, num_retries=0, timeout=90, **kwargs)
         except litellm.RateLimitError as e:
             raise RateLimited(str(e)[:300], per_day=is_daily_limit(str(e))) from e
         except (litellm.ServiceUnavailableError, litellm.InternalServerError, litellm.Timeout,
                 litellm.APIConnectionError) as e:
             # e.g. 503 "high demand" on gemini-3.8-flash: short cooldown, try the next candidate
-            raise RateLimited(f"{type(e).__name__}: {str(e)[:200]}") from e
+            raise RateLimited(f"{type(e).__name__}: {str(e)[:200]}", overloaded=True) from e
         except (litellm.AuthenticationError, litellm.NotFoundError, litellm.PermissionDeniedError) as e:
             raise Unavailable(f"{type(e).__name__}: {str(e)[:160]}") from e
         text = resp.choices[0].message.content or ""
-        if not text.strip() and getattr(resp.choices[0], "finish_reason", "") == "length":
-            raise Unavailable(f"{model}: MAX_TOKENS sem texto (aumente max_tokens/min_output_tokens)")
         usage = getattr(resp, "usage", None)
         tin = int(getattr(usage, "prompt_tokens", 0) or 0)
         tout = int(getattr(usage, "completion_tokens", 0) or 0)
+        if not text.strip():
+            # empty reply (MAX_TOKENS spent on thinking, or an empty "stop"): billed, recorded, next candidate
+            why = "MAX_TOKENS sem texto (aumente max_tokens/min_output_tokens)" \
+                if getattr(resp.choices[0], "finish_reason", "") == "length" else "resposta vazia"
+            raise Unavailable(f"{model}: {why}", usage={"tokens_in": tin, "tokens_out": tout})
         return text, tin, tout
 
     # ================================================================== media

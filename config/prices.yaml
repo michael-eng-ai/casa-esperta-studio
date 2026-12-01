@@ -12,6 +12,16 @@ fx_brl_per_usd: 5.50
 retake_factor: 1.5          # estimativa: metade dos cortes gerados e refeita uma vez
 
 llm:
+  gemini-4-hydrogen:
+    model: gemini/gemini-4-hydrogen       # Gemini 4 mais novo COM camada gratis (Argon/Neon/Carbon nao tem: 429 na chave gratis)
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 5, rpd: 20, tpm: 250000, reset: America/Los_Angeles}   # NAO VERIFICADO (Google nao publica); 01/12/2026: 503 alta demanda
+    paid: {in: 1.50, out: 7.50}           # raciocinio e cobrado como saida
+    min_output_tokens: 4096               # modelo com raciocinio: com poucos tokens de saida volta MAX_TOKENS vazio
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
   gemini-3.5-flash-lite:
     model: gemini/gemini-3.5-flash-lite
     family: google
@@ -31,12 +41,12 @@ llm:
     trains_on_free: true
     source: https://ai.google.dev/gemini-api/docs/pricing
   gemini-flash-lite-latest:
-    model: gemini/gemini-flash-lite-latest   # alias do Google para o Flash-Lite mais novo (testado 200 na camada gratis em 01/12/2026)
+    model: gemini/gemini-flash-lite-latest   # alias: em 01/12/2026 aponta para gemini-3.5-flash-lite. Fora das rotas (mesmo modelo/cota)
     family: google
     env: [GEMINI_API_KEY]
     billing: "${GEMINI_TIER:-free}"
-    free: {rpm: 15, rpd: 500, tpm: 250000, reset: America/Los_Angeles}   # nao verificado (herda do Flash-Lite)
-    paid: {in: 0.30, out: 2.50}            # nao verificado: o alias pode apontar para outro Flash-Lite; usa o preco mais alto
+    free: {rpm: 15, rpd: 500, tpm: 250000, reset: America/Los_Angeles}   # provavelmente a mesma cota do 3.5 (nao verificado)
+    paid: {in: 0.30, out: 2.50}            # = gemini-3.5-flash-lite enquanto o alias apontar para ele
     trains_on_free: true
     source: https://ai.google.dev/gemini-api/docs/models
   gemini-2.5-flash-lite:
@@ -90,6 +100,7 @@ llm:
     env: [ANTHROPIC_API_KEY]
     billing: paid
     paid: {in: 0.10, out: 0.50}           # prompts ate 100k tokens
+    min_output_tokens: 2000               # Haiku 5.5 raciocina (so aceita temperature=1): 800 tokens cortavam a revisao
     trains_on_free: false
     source: https://platform.claude.com/docs/en/about-claude/pricing
   claude-sonnet-5-5:

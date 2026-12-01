@@ -25,13 +25,13 @@ A local short-video studio for TikTok, run by AI agents and built to **spend as 
 
 ## Providers and routing (prices checked on official pages, 2026-11-29)
 
-Routes live in `config/providers.yaml`; the catalog (prices, free quotas, source links) is `config/prices.yaml`.
+Rule: within each provider the **newest model comes first**; older versions are only fallbacks after 429/503 (enforced by a test). Routes live in `config/providers.yaml`; the catalog (prices, free quotas, source links) is `config/prices.yaml`.
 
 | Route | Order |
 |---|---|
-| `text_draft` | Gemini 3.5 Flash-Lite → gemini-flash-lite-latest → 3.1 Flash-Lite → 2.5 Flash-Lite → GLM-4.7-Flash → Groq gpt-oss-120b → DeepSeek Flash |
-| `text_final` | same, with Gemini 3.8 Flash only as the last fallback |
-| `text_review` | Claude Haiku 5.5 → Groq gpt-oss-120b → GLM-4.7-Flash → DeepSeek, excluding the draft's vendor |
+| `text_draft` | Gemini 4 Hydrogen (newest with a free tier) → Gemini 3.8 Flash → Claude Haiku 5.5 (newest cheap Claude). 503/429/timeout/empty reply → next one immediately. No Flash-Lite for writing |
+| `text_final` | same. A 503 (high demand) skips the model immediately and cools it for 5 min; Gemini 4 Argon/Neon/Carbon have no free tier and are excluded |
+| `text_review` | Always a different vendor: Gemini writer → Claude Haiku 5.5; Claude writer → Gemini 4 Hydrogen → 3.8 Flash. If none is available the review is skipped (ledger status `skipped` with the reason) and Decision 1 still runs |
 | `decision` | Gemini Decision 1 (free tier; paid $0.10 per 1M input tokens, 0 output tokens) |
 | `image` | your photos (`assets/stills/`) → Cloudflare FLUX.1 schnell (~57 free/day) → Nano Banana 2 Lite ($0.0336) → Nano Banana ($0.039) |
 | `video_free` | ken-burns (ffmpeg camera motion, $0) |
