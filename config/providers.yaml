@@ -28,6 +28,7 @@ routes:
   # escritor tenha sido o Claude (ledger: independent=0): nunca fica sem validacao, e falha nunca conta como aprovado.
   decision_fallback: [claude-haiku-5-5]
 
+  # MIDIA: 5xx, timeout ou queda de conexao tambem pulam para o proximo candidato (mesmo cooldown_s_on_503)
   image:       [local-stills, cf-flux-schnell, gemini-3.1-flash-lite-image, gemini-2.5-flash-image]
   video_free:  [ken-burns]
   video_presenter: [gemini-omni-720p, ken-burns]

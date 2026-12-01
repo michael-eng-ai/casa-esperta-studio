@@ -112,6 +112,17 @@ def drawtext(text: str, tmpdir: Path, *, size: int, y: str, x: str = "(w-tw)/2",
     return "drawtext=" + ":".join(parts)
 
 
+def _post(who: str, url: str, **kwargs) -> httpx.Response:
+    """POST for the provider adapters that turns a timeout or a dropped connection into a skippable failure.
+
+    A transport error used to escape as a traceback and end the whole round, although the route still had
+    other candidates. It gets the same treatment as an HTTP 5xx: short cooldown, then the next candidate."""
+    try:
+        return httpx.post(url, **kwargs)
+    except httpx.TransportError as e:
+        raise RateLimited(f"{who}: {type(e).__name__}", overloaded=True) from e
+
+
 def _raise_for(r: httpx.Response, who: str, billing: str = "free") -> None:
     if r.status_code == 429:
         t = r.text
@@ -120,6 +131,9 @@ def _raise_for(r: httpx.Response, who: str, billing: str = "free") -> None:
             raise RateLimited(f"{who}: projeto sem faturamento (camada gratis tem cota 0 para este modelo). "
                               "Ative o faturamento no AI Studio e use GEMINI_TIER=paid.", per_day=True)
         raise RateLimited(f"{who}: 429 {t[:200]}", per_day="perday" in t.lower().replace(" ", ""))
+    if r.status_code >= 500:
+        # the provider is up but cannot serve now (e.g. 503 "high demand"): rest it and try the next candidate
+        raise RateLimited(f"{who}: HTTP {r.status_code} {r.text[:200]}", overloaded=True)
     if r.status_code in (401, 403, 404):
         raise Unavailable(f"{who}: HTTP {r.status_code} {r.text[:160]}")
     if r.status_code == 400 and ("billing" in r.text.lower() or "free tier" in r.text.lower()
@@ -180,8 +194,8 @@ def gemini_image(cand: dict, prompt: str, out: Path) -> None:
     key = os.environ["GEMINI_API_KEY"]
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "9:16"}}}
-    r = httpx.post(f"{GEMINI}/{cand['model']}:generateContent", json=body, timeout=120,
-                   headers={"x-goog-api-key": key})
+    r = _post(cand["key"], f"{GEMINI}/{cand['model']}:generateContent", json=body, timeout=120,
+              headers={"x-goog-api-key": key})
     _raise_for(r, cand["key"], cand.get("billing", "paid"))
     for part in r.json()["candidates"][0]["content"]["parts"]:
         data = part.get("inlineData") or part.get("inline_data")
@@ -193,8 +207,8 @@ def gemini_image(cand: dict, prompt: str, out: Path) -> None:
 
 def cloudflare_flux(cand: dict, prompt: str, out: Path) -> None:
     acct, token = os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_API_TOKEN"]
-    r = httpx.post(f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{cand['model']}",
-                   json={"prompt": prompt, "steps": 4}, timeout=120, headers={"Authorization": f"Bearer {token}"})
+    r = _post(cand["key"], f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{cand['model']}",
+              json={"prompt": prompt, "steps": 4}, timeout=120, headers={"Authorization": f"Bearer {token}"})
     if r.status_code == 429 or (r.status_code >= 400 and "neuron" in r.text.lower()):
         raise RateLimited(f"{cand['key']}: {r.text[:200]}", per_day=True)
     _raise_for(r, cand["key"])
@@ -206,8 +220,8 @@ def gemini_tts(cand: dict, text: str, out: Path) -> None:
     body = {"contents": [{"parts": [{"text": text}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
                 "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": os.environ.get("STUDIO_GEMINI_VOICE", "Kore")}}}}}
-    r = httpx.post(f"{GEMINI}/{cand['model']}:generateContent", json=body, timeout=120,
-                   headers={"x-goog-api-key": key})
+    r = _post(cand["key"], f"{GEMINI}/{cand['model']}:generateContent", json=body, timeout=120,
+              headers={"x-goog-api-key": key})
     _raise_for(r, cand["key"])
     data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
     raw = base64.b64decode(data["data"])
@@ -260,8 +274,8 @@ def gemini_omni(cand: dict, image: Path, prompt: str, seconds: float, out: Path)
             "response_format": {"type": "video", "aspect_ratio": "9:16",
                                 "duration": f"{max(3, min(15, round(seconds)))}s",
                                 "resolution": cand.get("resolution", "720p")}}
-    r = httpx.post("https://generativelanguage.googleapis.com/v1beta/interactions", json=body,
-                   headers={"x-goog-api-key": key}, timeout=httpx.Timeout(600, connect=20))
+    r = _post(cand["key"], "https://generativelanguage.googleapis.com/v1beta/interactions", json=body,
+              headers={"x-goog-api-key": key}, timeout=httpx.Timeout(600, connect=20))
     _raise_for(r, cand["key"], cand.get("billing", "paid"))
     vids = [c for st in r.json().get("steps", []) if st.get("type") == "model_output"
             for c in st.get("content", []) if c.get("type") == "video"]
