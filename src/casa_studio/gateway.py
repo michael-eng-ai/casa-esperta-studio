@@ -371,6 +371,15 @@ class Gateway:
         return text
 
     def _litellm(self, model: str, system: str, user: str, max_tokens: int):
+        """One retry with a bigger output budget when the reply was cut by max_tokens (truncated JSON is useless).
+        Both calls are billed, so the token counts are summed."""
+        text, tin, tout, finish = self._litellm_once(model, system, user, max_tokens)
+        if finish == "length" and max_tokens < 8192:
+            text2, tin2, tout2, _ = self._litellm_once(model, system, user, min(max_tokens * 2, 8192))
+            return text2, tin + tin2, tout + tout2
+        return text, tin, tout
+
+    def _litellm_once(self, model: str, system: str, user: str, max_tokens: int):
         import litellm
 
         litellm.drop_params = True  # e.g. reasoning models reject temperature; drop instead of failing
@@ -402,7 +411,7 @@ class Gateway:
             why = "MAX_TOKENS sem texto (aumente max_tokens/min_output_tokens)" \
                 if getattr(resp.choices[0], "finish_reason", "") == "length" else "resposta vazia"
             raise Unavailable(f"{model}: {why}", usage={"tokens_in": tin, "tokens_out": tout})
-        return text, tin, tout
+        return text, tin, tout, getattr(resp.choices[0], "finish_reason", "") or ""
 
     # ================================================================== media
     def media(self, kind: str, route: str, units: float, run_fn, *, channel: str | None, video_id: str | None,

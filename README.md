@@ -242,7 +242,7 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 108 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+uv run pytest -q          # 109 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
                           # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```

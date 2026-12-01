@@ -100,7 +100,7 @@ llm:
     env: [ANTHROPIC_API_KEY]
     billing: paid
     paid: {in: 0.10, out: 0.50}           # prompts ate 100k tokens
-    min_output_tokens: 2000               # Haiku 5.5 raciocina (so aceita temperature=1): 800 tokens cortavam a revisao
+    min_output_tokens: 4096               # Haiku 5.5 raciocina (so aceita temperature=1): 2000 tokens cortavam o roteiro da Lina (e2e 01/12)
     trains_on_free: false
     source: https://platform.claude.com/docs/en/about-claude/pricing
   claude-sonnet-5-5:

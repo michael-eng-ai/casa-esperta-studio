@@ -116,6 +116,6 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-There are 108 tests (including the Decision 1 validator): routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
+There are 109 tests (including the Decision 1 validator): routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
 
 MIT License.

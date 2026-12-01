@@ -171,7 +171,7 @@ def test_billed_but_empty_reply_is_recorded_and_falls_back(real, con, monkeypatc
 
     def fake(**kw):
         if kw["model"].startswith("anthropic/"):
-            assert kw["max_tokens"] >= 2000          # min_output_tokens from prices.yaml
+            assert kw["max_tokens"] >= 4096          # min_output_tokens from prices.yaml
             msg = types.SimpleNamespace(content="")
             return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="length")],
                                          usage=types.SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
@@ -226,3 +226,21 @@ def test_empty_stop_reply_falls_through(real, con, monkeypatch):
     gw = Gateway(real, con)
     assert gw.complete("lina", "s", "u", tier="draft") == "ok"
     assert gw.last["key"] == "gemini-3.8-flash"
+
+
+def test_reply_cut_by_max_tokens_is_retried_with_a_bigger_budget(real, con, monkeypatch):
+    """Real e2e 01/12/2026: Claude wrote Lina's script up to exactly max_tokens and the JSON came out cut."""
+    import types
+    budgets = []
+
+    def fake(**kw):
+        budgets.append(kw["max_tokens"])
+        cut = len(budgets) == 1
+        msg = types.SimpleNamespace(content='{"hook": "abc' if cut else '{"hook": "abc"}')
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="length" if cut else "stop")],
+                                     usage=types.SimpleNamespace(prompt_tokens=100, completion_tokens=kw["max_tokens"] if cut else 50))
+
+    monkeypatch.setattr(litellm, "completion", fake)
+    gw = Gateway(real, con)
+    text, tin, tout = gw._litellm("anthropic/claude-haiku-5-5", "s", "u", 4096)
+    assert text == '{"hook": "abc"}' and budgets == [4096, 8192] and (tin, tout) == (200, 4146)
