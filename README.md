@@ -58,7 +58,7 @@ Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo 
 |---|---|---|
 | `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash | grátis; pago a partir de US$0,10/US$0,50 por 1M tokens |
 | `text_final` | Gemini 3.8 Flash (20 req/dia grátis) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 | grátis na maioria dos dias |
-| `text_review` | gpt-oss-120b (Groq) → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, **excluindo o fabricante do rascunho** | grátis |
+| `text_review` | gpt-oss-120b (Groq) → GLM-4.7-Flash → Gemini → Haiku → DeepSeek → GPT-6.2 Sol (OpenAI), **excluindo o fabricante do rascunho** | grátis com Groq ou Z.ai; só com a chave da OpenAI, cerca de US$0,01 por roteiro |
 | `image` | suas fotos (`assets/stills/`) → FLUX.1 schnell (Cloudflare, ~57/dia grátis) → Nano Banana 2 Lite (US$0,0336) → Nano Banana (US$0,039) | US$0 com fotos/FLUX |
 | `video_free` | ken-burns (movimento de câmera no ffmpeg) | US$0 |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p (US$0,07/s, com fala nativa) → ken-burns | pago (só a apresentadora) |
@@ -96,7 +96,7 @@ uv run studio --mock dashboard      # painel em http://localhost:8501
 
 ### Ligando de verdade
 
-1. Abra o `.env` e preencha as chaves grátis: `GEMINI_API_KEY` ([AI Studio](https://aistudio.google.com/apikey)) e `GROQ_API_KEY` ([console.groq.com](https://console.groq.com/keys)) já bastam para texto, revisão cruzada e voz. Opcionais: `ZAI_API_KEY` (GLM grátis), `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (imagens grátis), `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (reserva paga e barata).
+1. Abra o `.env` e preencha as chaves grátis: `GEMINI_API_KEY` ([AI Studio](https://aistudio.google.com/apikey)) e `GROQ_API_KEY` ([console.groq.com](https://console.groq.com/keys)) já bastam para texto, revisão cruzada e voz. Opcionais: `ZAI_API_KEY` (GLM grátis), `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (imagens grátis), `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (reserva paga e barata), `OPENAI_API_KEY` (revisor pago, cerca de US$0,01 por roteiro, para quem já tem a chave e não quer criar a da Groq).
 2. Coloque fotos reais dos produtos em `assets/stills/` (veja o `LEIA-ME.md` lá). Para voz offline: `uv sync --extra kokoro` ou `uv sync --extra freetts`.
 3. Os preços mudam: confira os links `source:` em `config/prices.yaml`.
 4. Ajuste os orçamentos em `config/channels.yaml`, `config/agents.yaml` e `config/budgets.yaml`.

@@ -79,6 +79,13 @@ llm:
     billing: paid
     paid: {in: 2.00, out: 10.00}
     source: https://platform.claude.com/docs/en/about-claude/pricing
+  gpt-6.2-sol:
+    model: openai/gpt-6.2-sol
+    family: openai                        # mesma familia do gpt-oss da Groq: nunca revisa um rascunho escrito por ele
+    env: [OPENAI_API_KEY]
+    billing: paid                         # a API da OpenAI nao tem camada gratis
+    paid: {in: 2.00, out: 10.00}          # prompts ate 272k tokens; ~US$0,01 por revisao de roteiro
+    source: https://developers.openai.com/api/docs/pricing
 
 image:                                    # unit = 1 imagem
   local-stills:

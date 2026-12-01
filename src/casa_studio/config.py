@@ -172,5 +172,5 @@ def validate(s: Settings) -> list[str]:
 
 def available_keys() -> dict[str, bool]:
     names = ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY", "DEEPSEEK_API_KEY",
-             "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
+             "OPENAI_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
     return {n: bool(os.environ.get(n)) for n in names}

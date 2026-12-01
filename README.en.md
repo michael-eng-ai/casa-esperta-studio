@@ -30,7 +30,7 @@ Routes live in `config/providers.yaml`; the catalog (prices, free quotas, source
 |---|---|
 | `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash |
 | `text_final` | Gemini 3.8 Flash (20 free req/day) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 |
-| `text_review` | Groq gpt-oss-120b → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, excluding the draft's vendor |
+| `text_review` | Groq gpt-oss-120b → GLM-4.7-Flash → Gemini → Haiku → DeepSeek → GPT-6.2 Sol (OpenAI, paid, about $0.01 per script), excluding the draft's vendor |
 | `image` | your photos (`assets/stills/`) → Cloudflare FLUX.1 schnell (~57 free/day) → Nano Banana 2 Lite ($0.0336) → Nano Banana ($0.039) |
 | `video_free` | ken-burns (ffmpeg camera motion, $0) |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p ($0.07/s, native speech) → ken-burns |
@@ -53,7 +53,7 @@ uv run studio --mock dashboard   # http://localhost:8501
 
 **ffmpeg on macOS:** captions and the AI label need the `drawtext` filter, which Homebrew's default `ffmpeg` formula no longer ships. The installer uses the keg-only `ffmpeg-full` (installed next to your current ffmpeg) and the studio finds it on its own. If your old `ffmpeg` stops loading afterwards (brew upgrades shared libraries such as x265), run `brew upgrade ffmpeg`. Set `STUDIO_FFMPEG` in `.env` to pin another binary.
 
-To go live, add the free keys to `.env`: `GEMINI_API_KEY` and `GROQ_API_KEY` are enough for text, cross-vendor review and voice. Optional: `ZAI_API_KEY`, Cloudflare (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) for free images, `ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` as cheap paid fallbacks. Drop product photos in `assets/stills/`. Then run:
+To go live, add the free keys to `.env`: `GEMINI_API_KEY` and `GROQ_API_KEY` are enough for text, cross-vendor review and voice. Optional: `ZAI_API_KEY`, Cloudflare (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) for free images, `ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` as cheap paid fallbacks, `OPENAI_API_KEY` as a paid reviewer (about $0.01 per script) if you already have that key and would rather not create a Groq one. Drop product photos in `assets/stills/`. Then run:
 
 ```bash
 uv run studio check-config

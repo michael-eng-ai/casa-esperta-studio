@@ -2,7 +2,8 @@
 # (lista de provedores: gratis primeiro, depois o pago mais barato, com troca automatica em 429).
 #
 # REGRA (checada no inicio e em cada chamada): o revisor roda num fabricante diferente de quem escreveu
-# o rascunho. Ex.: rascunho no Gemini (google) -> revisao na Groq gpt-oss (openai) ou Claude (anthropic).
+# o rascunho. Ex.: rascunho no Gemini (google) -> revisao na Groq gpt-oss (openai), Claude (anthropic)
+# ou, por ultimo, GPT-6.2 Sol (openai, pago).
 #
 # Se o orcamento do canal passar de settings.downgrade_at_ratio, a versao "final" usa a rota de rascunho.
 

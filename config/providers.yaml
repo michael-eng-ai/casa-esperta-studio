@@ -12,7 +12,8 @@ routes:
   text_draft:  [gemini-3.5-flash-lite, gemini-3.1-flash-lite, glm-4.7-flash, groq-gpt-oss-120b, claude-haiku-5-5, deepseek-flash]
   text_final:  [gemini-3.8-flash, gemini-3.5-flash-lite, glm-4.7-flash, claude-haiku-5-5, deepseek-flash, claude-sonnet-5-5]
   # o revisor e escolhido EXCLUINDO a familia (fabricante) de quem escreveu o rascunho
-  text_review: [groq-gpt-oss-120b, glm-4.7-flash, claude-haiku-5-5, deepseek-flash, gemini-3.5-flash-lite]
+  # gpt-6.2-sol (OpenAI, pago) so entra quando nao ha revisor gratis nem pago mais barato com chave
+  text_review: [groq-gpt-oss-120b, glm-4.7-flash, claude-haiku-5-5, deepseek-flash, gemini-3.5-flash-lite, gpt-6.2-sol]
 
   image:       [local-stills, cf-flux-schnell, gemini-3.1-flash-lite-image, gemini-2.5-flash-image]
   video_free:  [ken-burns]
