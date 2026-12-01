@@ -68,7 +68,7 @@ class Settings:
 
     def candidate(self, key: str) -> dict:
         """Catalog entry (config/prices.yaml) by key, with its kind and key attached."""
-        for kind in ("llm", "image", "video", "tts"):
+        for kind in ("llm", "decision", "image", "video", "tts"):
             if key in self.prices.get(kind, {}):
                 return {**self.prices[kind][key], "key": key, "kind": kind}
         raise KeyError(f"'{key}' nao esta em config/prices.yaml")
@@ -145,6 +145,15 @@ def validate(s: Settings) -> list[str]:
         for key in ("route", "draft_route", "final_route", "review_route"):
             if a.get(key) and a[key] not in routes:
                 errors.append(f"agente {name}: {key}='{a[key]}' nao existe em providers.yaml")
+    for qid, q in (s.agents.get("validador", {}).get("questions") or {}).items():
+        t = q.get("type")
+        if t not in ("noul", "choice", "score") or not q.get("instructions"):
+            errors.append(f"validador.{qid}: type deve ser noul|choice|score e instructions e obrigatorio")
+        elif t == "choice" and (not isinstance(q.get("criteria"), dict) or not set(q.get("pass") or []) <= set(q["criteria"])
+                                or not q.get("pass")):
+            errors.append(f"validador.{qid}: choice precisa de criteria (mapa) e pass (opcoes boas)")
+        elif t == "score" and (not isinstance(q.get("criteria"), list) or len(q["criteria"]) < 2):
+            errors.append(f"validador.{qid}: score precisa de criteria (lista de 2+ niveis, do pior ao melhor)")
     lina = s.agents.get("lina", {})
     if not errors and lina.get("draft_route") and lina.get("review_route"):
         review_fams = {s.candidate(k).get("family") for k in routes[lina["review_route"]]}

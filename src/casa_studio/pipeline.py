@@ -19,6 +19,8 @@ from .config import Settings
 from .gateway import BudgetExceeded, Gateway, NoProvider
 from .media import generate_image, generate_tts, generate_video
 from .pricing import GENERATED_KINDS, estimate_video
+from .validator import build_input
+from .validator import validate as decide
 
 # video status machine
 PLANNED, SCRIPTED, NEEDS_FIX = "planned", "scripted", "needs_fix"
@@ -208,11 +210,30 @@ class Studio:
                       "Entregue a versao final corrigida.")
         final = self.ask_json("lina", prompts.LINA, final_user, channel=v["channel"], video_id=v["id"], tier="final")
         final_issues = check_script(final, self.s.phase)
-        status = NEEDS_FIX if final_issues else SCRIPTED
+        # VALIDADOR (Gemini Decision 1): typed checks; below threshold -> automatic rework, then needs_fix
+        verdicts = []
+        verdict = decide(self.gw, "script", build_input("script", v["channel"], ch, final),
+                         channel=v["channel"], video_id=v["id"])
+        verdicts.append(verdict.as_dict())
+        reworks = 0
+        while not verdict.ok and reworks < int(self.s.agents.get("validador", {}).get("max_rework", 1)):
+            reworks += 1
+            self.say(f"{v['id']}: validador reprovou ({', '.join(verdict.failed)}) -> retrabalho {reworks}")
+            final = parse_json(self.gw.complete(
+                "lina", prompts.LINA, user + f"\nROTEIRO_ATUAL:\n{json.dumps(final, ensure_ascii=False)}\n"
+                f"VALIDACAO_REPROVADA: {verdict.feedback()}\nCorrija exatamente esses pontos e entregue o roteiro final.",
+                channel=v["channel"], video_id=v["id"], tier="final"))
+            final_issues = check_script(final, self.s.phase)
+            verdict = decide(self.gw, "script", build_input("script", v["channel"], ch, final),
+                             channel=v["channel"], video_id=v["id"])
+            verdicts.append(verdict.as_dict())
+        problems = final_issues + [f"validador: {k}" for k in verdict.failed]
+        status = NEEDS_FIX if problems else SCRIPTED
         self._set(v["id"], script_json=db.jdump(final), status=status,
-                  review_json=db.jdump({"reviewer": review, "rule_issues_draft": issues, "rule_issues_final": final_issues}),
+                  review_json=db.jdump({"reviewer": review, "rule_issues_draft": issues, "rule_issues_final": final_issues,
+                                        "validation": verdicts}),
                   post_title=final.get("caption", v["title"])[:120])
-        self.say(f"{v['id']}: roteiro {'com problemas: ' + '; '.join(final_issues) if final_issues else 'ok'}")
+        self.say(f"{v['id']}: roteiro {'com problemas: ' + '; '.join(problems) if problems else 'ok'}")
 
     def make_frames(self, v: dict) -> None:
         ch = self.s.channels[v["channel"]]
@@ -286,11 +307,27 @@ class Studio:
         self._set(vid, files_json=db.jdump({"shots": progress}))
 
     # ------------------------------------------------------------------ approvals
-    def approve(self, vid: str, gate: str, approve: bool = True, note: str = "") -> str:
+    def approve(self, vid: str, gate: str, approve: bool = True, note: str = "", force: bool = False) -> str:
         v = self.video(vid)
         expected = {"frames": AWAIT_FRAMES, "final": AWAIT_FINAL}[gate]
         if v["status"] != expected:
             raise ValueError(f"{vid} esta em '{v['status']}', nao em '{expected}'")
+        if gate == "final" and approve and not force:
+            ch = self.s.channels[v["channel"]]
+            script = db.jload(v["script_json"], {})
+            verdict = decide(self.gw, "final", build_input("final", v["channel"], ch, script,
+                                                           caption_with_disclosure(script, ch["ai_label"])),
+                             channel=v["channel"], video_id=vid)
+            review = db.jload(v["review_json"], {})
+            review.setdefault("validation", []).append(verdict.as_dict())
+            self._set(vid, review_json=db.jdump(review))
+            if not verdict.ok:
+                msg = f"validador reprovou antes da aprovacao final: {verdict.feedback()}"
+                self.con.execute("INSERT INTO approvals(video_id,gate,decision,note,ts) VALUES (?,?,?,?,?)",
+                                 (vid, gate, "blocked_by_validator", msg[:500], _ts()))
+                self._set(vid, status=NEEDS_FIX, notes=msg[:500])
+                self.say(f"{vid}: {msg} -> volta para retrabalho (use --force para aprovar mesmo assim)")
+                return NEEDS_FIX
         self.con.execute("INSERT INTO approvals(video_id,gate,decision,note,ts) VALUES (?,?,?,?,?)",
                          (vid, gate, "approved" if approve else "rejected", note, _ts()))
         if gate == "frames":

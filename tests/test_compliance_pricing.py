@@ -32,7 +32,8 @@ def test_preflight_estimates(settings):
     a = estimate_video(settings, "apresentadora", gw)
     m = estimate_video(settings, "maos_macro", gw)
     assert a["total_usd"] > 0.5                       # Gemini Omni 720p presenter shot (paid)
-    assert m["total_usd"] == 0                        # stills/FLUX free + ken-burns + free TTS + free LLM tiers
+    assert m["images"] == m["video"] == m["tts"] == 0  # stills/FLUX free + ken-burns + free TTS
+    assert 0 < m["llm"] < 0.001                       # only the Claude Haiku review is paid (~US$0,0003)
     assert m["paid_fallback_usd"] > 0                 # what it would cost once every free quota is gone
     assert a["total_brl"] == round(a["total_usd"] * settings.fx, 2)
     assert a["providers"]["video"] == "gemini-omni-720p" and m["providers"]["video"] == "ken-burns"

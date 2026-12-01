@@ -54,6 +54,7 @@ def test_per_minute_429_cools_the_free_model_for_about_a_minute(settings, con, m
     assert Gateway(settings, con).complete("garimpo", "s", "u") == "ok"
 
     cooled = db.rows(con, "SELECT candidate, until_ts FROM cooldowns")
-    assert {row["candidate"] for row in cooled} == {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"}
+    assert {row["candidate"] for row in cooled} == {"gemini-3.5-flash-lite", "gemini-flash-lite-latest",
+                                                         "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"}
     for row in cooled:
         assert datetime.fromisoformat(row["until_ts"]) - db.now() <= timedelta(minutes=2)

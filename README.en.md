@@ -17,7 +17,8 @@ A local short-video studio for TikTok, run by AI agents and built to **spend as 
 |---|---|---|
 | `garimpo` | Topic planner: curiosity topics tied to a product that can be sold later | `text_draft` |
 | `lina` | Scriptwriter: 0–2 s hook, demo, proof, CTA ("follow for part 2" in phase 1) | `text_draft`, final `text_final` |
-| `revisor` | Reviewer, always from a **different vendor** than the draft's author (the router excludes that family) | `text_review` |
+| `revisor` | Reviewer: **Claude Haiku 5.5** by default, never the same vendor as the draft's author | `text_review` |
+| `validador` | Validator: Gemini Decision 1 (Decisions API). Writes nothing; answers yes/no, choice and score checks after the script and again before final approval. Below threshold (0.7) → rework | `decision` |
 | `visual` | Frame prompts per shot (9:16, safe zones) | `text_draft` |
 | `produtor` | Image, video and voice through the channel's routes, then ffmpeg assembly | `image`, `video_*`, `tts_free` |
 | `nexo` | Ingests TikTok Studio and TikTok Shop exports, compares formats, decides kill/keep/scale | deterministic rules |
@@ -28,15 +29,16 @@ Routes live in `config/providers.yaml`; the catalog (prices, free quotas, source
 
 | Route | Order |
 |---|---|
-| `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash |
-| `text_final` | Gemini 3.8 Flash (20 free req/day) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 |
-| `text_review` | Groq gpt-oss-120b → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, excluding the draft's vendor |
+| `text_draft` | Gemini 3.5 Flash-Lite → gemini-flash-lite-latest → 3.1 Flash-Lite → 2.5 Flash-Lite → GLM-4.7-Flash → Groq gpt-oss-120b → DeepSeek Flash |
+| `text_final` | same, with Gemini 3.8 Flash only as the last fallback |
+| `text_review` | Claude Haiku 5.5 → Groq gpt-oss-120b → GLM-4.7-Flash → DeepSeek, excluding the draft's vendor |
+| `decision` | Gemini Decision 1 (free tier; paid $0.10 per 1M input tokens, 0 output tokens) |
 | `image` | your photos (`assets/stills/`) → Cloudflare FLUX.1 schnell (~57 free/day) → Nano Banana 2 Lite ($0.0336) → Nano Banana ($0.039) |
 | `video_free` | ken-burns (ffmpeg camera motion, $0) |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p ($0.07/s, native speech) → ken-burns |
 | `tts_free` | Gemini 3.8 Flash-Lite TTS (free) → Edge TTS (free, unofficial) → Kokoro (local, pt-BR voices) → silence |
 
-Estimated cost per video (50% retakes): `apresentadora` ~$0.84, the other three channels **$0** (paid fallback ~$0.15–0.21 if every free quota is gone). `GEMINI_TIER=paid` tells FinOps your AI Studio project has billing on; `STUDIO_FREE_ONLY=1` never calls anything paid. Gemini image and video have no free tier (a project without billing gets a 429 "limit: 0 ... Free Tier", which the router treats as "skip until the daily reset"). Veo is no longer served by the Gemini API (shut down 2026-10-22); Omni replaces it.
+Estimated cost per video (50% retakes): `apresentadora` ~$0.84, the other three channels **~$0.0003** (only the Claude review; exactly $0 with `STUDIO_FREE_ONLY=1`) (paid fallback ~$0.15–0.21 if every free quota is gone). `GEMINI_TIER=paid` tells FinOps your AI Studio project has billing on; `STUDIO_FREE_ONLY=1` never calls anything paid. Gemini image and video have no free tier (a project without billing gets a 429 "limit: 0 ... Free Tier", which the router treats as "skip until the daily reset"). Veo is no longer served by the Gemini API (shut down 2026-10-22); Omni replaces it.
 
 **Caveat:** Gemini's free tier uses your prompts to improve Google's products. Free limits are not published per model; the numbers in `prices.yaml` are observed values marked as unverified, and the router treats real 429s as the source of truth.
 
@@ -113,6 +115,6 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-There are 51 tests: routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
+There are 92 tests (including the Decision 1 validator): routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
 
 MIT License.

@@ -33,8 +33,8 @@ def test_gemini_tier_env_switches_billing(settings, con, monkeypatch):
     gw = Gateway(s, con)
     gw.complete("lina", "sys", "TEMA: z", channel="apresentadora")
     row = db.rows(con, "SELECT * FROM ledger")[0]
-    # with Gemini billed, the cheapest route candidate is the still-free GLM / Groq tier
-    assert row["billing"] == "free" and not row["candidate"].startswith("gemini")
+    # writer route keeps its order (Gemini Flash-Lite first); with billing on it is charged
+    assert row["billing"] == "paid" and row["candidate"] == "gemini-3.5-flash-lite" and row["cost_usd"] > 0
 
 
 def test_cache_hit_costs_zero(settings, con):
@@ -58,14 +58,14 @@ def test_429_falls_back_to_next_provider_and_cools_down(settings, con):
 
     out = gw._route_call("llm", "text_draft", agent="lina", channel=None, video_id=None, tier="draft",
                          est_tokens=100, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
-    assert out == "x" and seen[:2] == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert out == "x" and seen[:2] == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='rate_limited'") == 1
     assert gw.cooling(settings.candidate("gemini-3.5-flash-lite"))
     # next call skips the cooling provider entirely
     seen.clear()
     gw._route_call("llm", "text_draft", agent="lina", channel=None, video_id=None, tier="draft",
                    est_tokens=100, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
-    assert seen == ["gemini-3.1-flash-lite"]
+    assert seen == ["gemini-flash-lite-latest"]
 
 
 def test_daily_free_quota_is_respected(settings, con):
@@ -76,7 +76,7 @@ def test_daily_free_quota_is_respected(settings, con):
     gw.complete("garimpo", "s", "b")
     gw.complete("garimpo", "s", "c")
     used = [r["candidate"] for r in db.rows(con, "SELECT candidate FROM ledger ORDER BY id")]
-    assert used == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert used == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
     skip = dict((k["key"], why) for k, why in gw.candidates("text_draft"))
     assert "rpd" in skip["gemini-3.5-flash-lite"]
 
@@ -121,7 +121,9 @@ def test_hard_cap_blocks_paid_and_is_recorded(settings, con):
 def test_free_calls_pass_even_with_zero_budget(settings, con):
     settings.agents["revisor"]["budget"]["daily_usd"] = 0.0
     gw = Gateway(settings, con)
-    gw.complete("revisor", "s", "u", tier="review")  # free Groq tier: $0, allowed
+    gw.complete("revisor", "s", "u", tier="review")  # Claude is blocked by the $0 cap -> falls to free Groq
+    assert gw.last["key"] == "groq-gpt-oss-120b"
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE status='blocked' AND candidate='claude-haiku-5-5'") == 1
     _paid_only(settings, "text_review")
     with pytest.raises(BudgetExceeded):
         gw.complete("revisor", "s", "u2", tier="review")
@@ -144,3 +146,34 @@ def test_downgrade_final_to_draft_when_channel_is_burning(settings, con):
     gw.media("video", "video_presenter", 9, lambda c: ("f", {"units": 9}), channel="apresentadora", video_id="v")
     route, down = gw.route_for("lina", "final", "apresentadora")
     assert route == settings.agents["lina"]["draft_route"] and down
+
+
+def test_default_reviewer_is_claude_and_never_writer_family(settings, con):
+    gw = Gateway(settings, con)
+    gw.complete("lina", "s", "rascunho", tier="draft")
+    assert gw.last["family"] == "google"
+    gw.complete("lina", "s", "revise", tier="review", exclude_families={"google"})
+    assert gw.last["key"] == "claude-haiku-5-5"
+    # if the writer had fallen back to Anthropic (not in the default chain), the reviewer would skip Claude
+    gw.complete("lina", "s", "revise 2", tier="review", exclude_families={"anthropic"})
+    assert gw.last["family"] != "anthropic"
+
+
+def test_writer_chain_is_gemini_flash_lite_first(settings):
+    keys = settings.providers["routes"]["text_draft"]
+    assert keys[:4] == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
+    assert "gemini-3.8-flash" not in keys and settings.providers["routes"]["text_final"][-1] == "gemini-3.8-flash"
+    assert not any(settings.candidate(k)["family"] == "anthropic" for k in keys)
+
+
+def test_503_high_demand_falls_back(settings, con):
+    gw = Gateway(settings, con)
+
+    def run_fn(cand):
+        if cand["key"] == "gemini-3.5-flash-lite":
+            raise RateLimited("ServiceUnavailableError: 503 high demand")
+        return "ok", {"tokens_in": 5, "tokens_out": 1}
+
+    gw._route_call("llm", "text_final", agent="lina", channel=None, video_id=None, tier="final",
+                   est_tokens=10, units=0, est_cost_fn=lambda c: 0.0, run_fn=run_fn)
+    assert gw.last["key"] == "gemini-flash-lite-latest"

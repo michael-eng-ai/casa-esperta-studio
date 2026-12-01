@@ -2,7 +2,9 @@
 # (lista de provedores: gratis primeiro, depois o pago mais barato, com troca automatica em 429).
 #
 # REGRA (checada no inicio e em cada chamada): o revisor roda num fabricante diferente de quem escreveu
-# o rascunho. Ex.: rascunho no Gemini (google) -> revisao na Groq gpt-oss (openai) ou Claude (anthropic).
+# o rascunho. Padrao: escritor Gemini Flash-Lite (google, gratis) -> revisor Claude Haiku (anthropic, barato).
+# VALIDADOR: Gemini Decision 1 nao escreve nada; responde perguntas sim/nao, escolha e nota com probabilidade
+# depois do roteiro e de novo antes da aprovacao final. Abaixo do limite -> o roteiro volta para retrabalho.
 #
 # Se o orcamento do canal passar de settings.downgrade_at_ratio, a versao "final" usa a rota de rascunho.
 
@@ -28,11 +30,69 @@ agents:
     max_tokens: 1200
     budget: {daily_usd: 0.50, monthly_usd: 5.0}
   revisor:
-    title: "Revisor (outro fabricante)"
+    title: "Revisor (Claude Haiku, outro fabricante)"
     description: "Confere fatos, fidelidade ao produto real e regras de conformidade antes de ir para voce."
     route: text_review
     max_tokens: 800
     budget: {daily_usd: 0.50, monthly_usd: 5.0}
+  validador:
+    title: "Validador (Gemini Decision 1)"
+    description: "Nao escreve texto. Checa o roteiro com perguntas noul/choice/score e manda refazer se ficar abaixo do limite."
+    route: decision
+    threshold: 0.7            # valor minimo (0 a 1) de cada checagem; pode sobrescrever por pergunta
+    max_rework: 1             # quantas vezes a Lina refaz sozinha antes de marcar needs_fix
+    budget: {daily_usd: 0.10, monthly_usd: 1.0}
+    questions:
+      claims_true:
+        type: noul
+        instructions: "As afirmacoes factuais do roteiro (como o truque funciona, o que o produto faz) sao verdadeiras e plausiveis, sem exagero?"
+        criteria:
+          true_description: "Tudo o que e afirmado e correto ou amplamente aceito, sem promessa exagerada."
+          false_description: "Ha afirmacao falsa, inventada, exagerada ou promessa de saude/resultado garantido."
+        stages: [script, final]
+      no_fake_testimonial:
+        type: noul
+        instructions: "O roteiro esta livre de depoimento, review, unboxing ou experiencia pessoal inventada (ex.: 'comprei e amei', 'uso ha anos')?"
+        criteria:
+          true_description: "Nao ha depoimento nem experiencia pessoal de compra/uso fingida."
+          false_description: "A apresentadora ou o texto finge ter comprado, usado ou aprovado o produto."
+        stages: [script, final]
+      no_fake_scarcity:
+        type: noul
+        instructions: "O roteiro esta livre de escassez ou urgencia falsa (ultimas unidades, so hoje, numero de vendas inventado)?"
+        stages: [script, final]
+      ai_label_present:
+        type: noul
+        instructions: "O selo/aviso de conteudo gerado por IA esta presente (no video desde 0s e/ou na legenda final)?"
+        criteria:
+          true_description: "Existe aviso claro de que o conteudo/apresentadora e gerado por IA."
+          false_description: "Nao ha aviso de IA, ou ele esta escondido/ambiguo."
+        stages: [final]
+      product_shown:
+        type: noul
+        instructions: "O roteiro mostra o produto real em uso na tela (nao so falado), coerente com o produto vendido?"
+        stages: [script, final]
+      hook_in_first_3s:
+        type: score
+        instructions: "Quao forte e o gancho nos primeiros 3 segundos do roteiro?"
+        criteria:
+          - "Sem gancho: comeca devagar, com apresentacao ou contexto."
+          - "Gancho fraco, generico ou so depois de 3 segundos."
+          - "Gancho claro nos primeiros 3 segundos."
+          - "Gancho forte e especifico em 0-2s (pergunta, erro comum ou resultado visual)."
+        threshold: 0.6
+        stages: [script, final]
+      portuguese_natural:
+        type: choice
+        instructions: "Como soa o portugues do roteiro para um brasileiro no TikTok?"
+        criteria:
+          natural: "Portugues do Brasil natural e coloquial, como gente falando."
+          formal: "Correto, mas formal ou duro demais para TikTok."
+          traduzido: "Soa traduzido, robotico ou com erros."
+          outro_idioma: "Outro idioma, ou mistura com ingles/espanhol."
+        pass: [natural]
+        threshold: 0.6
+        stages: [script, final]
   produtor:
     title: "Produtor"
     description: "Imagens, video e voz pela rota mais barata disponivel; monta no ffmpeg com legenda e selo de IA."

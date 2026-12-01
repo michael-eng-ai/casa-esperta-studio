@@ -17,15 +17,19 @@ Estúdio local de vídeos curtos para o TikTok com agentes de IA, feito para **g
 flowchart TD
   G[Garimpo: fila de temas compartilhada] -->|1 tema = 1 video por canal| L[Lina: roteiro no estilo do canal<br/>rascunho com modelo barato]
   L --> C[Regras automaticas: selo IA, sem depoimento falso,<br/>sem escassez falsa, sem alcool, CTA da fase 1]
-  C --> R[Revisor de OUTRO provedor]
-  R --> LF[Lina: versao final com modelo forte]
-  LF --> V[Diretor visual: prompts dos quadros 9:16]
+  C --> R[Revisor Claude Haiku: OUTRO fabricante]
+  R --> LF[Lina: versao final]
+  LF --> D{Validador Gemini Decision 1<br/>sim/nao, escolha e nota}
+  D -- abaixo do limite --> LF
+  D -- ok --> V[Diretor visual: prompts dos quadros 9:16]
   V --> I[Produtor: suas fotos > FLUX gratis > Nano Banana]
   I --> H1{{Voce aprova os quadros}}
   H1 -- rejeita --> I
   H1 -- aprova --> P[Produtor: movimento ffmpeg gratis ou Gemini Omni<br/>voz gratis; ffmpeg: legenda, selo de IA desde 0 s]
   P --> H2{{Voce aprova o video final}}
-  H2 -- aprova --> OUT[output/ready/canal/video: video.mp4 + caption.txt + checklist.md]
+  H2 -- aprova --> D2{Validador de novo<br/>antes de exportar}
+  D2 -- reprova --> L
+  D2 -- ok --> OUT[output/ready/canal/video: video.mp4 + caption.txt + checklist.md]
   OUT --> YOU[Voce posta pelo app do TikTok]
   YOU --> N[Nexo: importa CSV do TikTok Studio e do TikTok Shop<br/>compara formatos, decide cortar / manter / escalar]
   subgraph GW[Gateway: toda chamada passa aqui]
@@ -45,26 +49,28 @@ flowchart TD
 |---|---|---|---|
 | `garimpo` | Garimpo | Tema de curiosidade ligado a um produto que pode ser vendido depois. Começa pelas 20 ideias do plano | `text_draft` |
 | `lina` | Lina Conteúdo | Roteiro: gancho de 0 a 2 s, demonstração, prova e CTA ("segue pra parte 2" na fase 1) | rascunho `text_draft`, final `text_final` |
-| `revisor` | Revisor de outra IA | Confere fatos, produto real e regras. **Sempre de outro fabricante** que o autor do rascunho (o roteador exclui a família de quem escreveu) | `text_review` |
+| `revisor` | Revisor de outra IA | Confere fatos, produto real e regras. Padrão: **Claude Haiku 5.5** (Anthropic, barato). **Nunca do mesmo fabricante** do autor do rascunho (o roteador exclui a família de quem escreveu) | `text_review` |
+| `validador` | Jev (mesmas primitivas) | **Não escreve.** Gemini Decision 1 responde perguntas sim/não (`noul`), escolha (`choice`) e nota (`score`) com probabilidade, depois do roteiro e de novo antes da aprovação final. Abaixo do limite (padrão 0,7), o roteiro volta para retrabalho | `decision` |
 | `visual` | Lina (visual) | Prompt de cada quadro em 9:16, respeitando as zonas seguras | `text_draft` |
 | `produtor` | — | Imagem, vídeo e voz pelas rotas do canal, montagem no ffmpeg | `image`, `video_*`, `tts_free` |
 | `nexo` | Nexo Métricas | Importa exportações, compara canais e decide | regras determinísticas |
 
 ### Provedores e roteamento (preços conferidos nas páginas oficiais em 29/11/2026)
 
-Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo com preços, cotas e links fica em `config/prices.yaml`. O roteador usa **grátis/local primeiro** (na ordem da lista), depois os pagos **do mais barato ao mais caro**. Ele pula quem não tem chave no `.env`, quem recebeu 429 há pouco (espera ~1 min; se o limite for diário, espera até o reset do provedor) e quem já gastou a cota grátis do dia, contada pelo próprio ledger.
+Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo com preços, cotas e links fica em `config/prices.yaml`. As rotas de texto e a da apresentadora seguem **exatamente a ordem escrita** (`keep_order`). As outras usam **grátis/local primeiro**, depois os pagos **do mais barato ao mais caro**. Ele pula quem não tem chave no `.env`, quem recebeu 429 há pouco (espera ~1 min; se o limite for diário, espera até o reset do provedor) e quem já gastou a cota grátis do dia, contada pelo próprio ledger.
 
 | Rota | Ordem | Custo |
 |---|---|---|
-| `text_draft` | Gemini 3.5 Flash-Lite → Gemini 3.1 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → Claude Haiku 5.5 → DeepSeek Flash | grátis; pago a partir de US$0,10/US$0,50 por 1M tokens |
-| `text_final` | Gemini 3.8 Flash (20 req/dia grátis) → 3.5 Flash-Lite → GLM-4.7-Flash → Haiku 5.5 → DeepSeek → Sonnet 5.5 | grátis na maioria dos dias |
-| `text_review` | gpt-oss-120b (Groq) → GLM-4.7-Flash → Gemini → Haiku → DeepSeek, **excluindo o fabricante do rascunho** | grátis |
+| `text_draft` (escritor) | Gemini 3.5 Flash-Lite → `gemini-flash-lite-latest` → 3.1 Flash-Lite → 2.5 Flash-Lite → GLM-4.7-Flash (Z.ai) → gpt-oss-120b (Groq) → DeepSeek Flash | grátis |
+| `text_final` | igual ao rascunho; Gemini 3.8 Flash só como último recurso (deu 503 por alta demanda em 01/12/2026 e precisa de muitos tokens de saída) | grátis |
+| `text_review` (revisor) | **Claude Haiku 5.5** → gpt-oss-120b (Groq) → GLM-4.7-Flash → DeepSeek, **excluindo o fabricante do rascunho** | ~US$0,0003 por roteiro |
+| `decision` (validador) | Gemini Decision 1 (`POST /v1beta/decisions`; 0 tokens de saída) | grátis na camada grátis; pago US$0,10 por 1M tokens de entrada |
 | `image` | suas fotos (`assets/stills/`) → FLUX.1 schnell (Cloudflare, ~57/dia grátis) → Nano Banana 2 Lite (US$0,0336) → Nano Banana (US$0,039) | US$0 com fotos/FLUX |
 | `video_free` | ken-burns (movimento de câmera no ffmpeg) | US$0 |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p (US$0,07/s, com fala nativa) → ken-burns | pago (só a apresentadora) |
 | `tts_free` | Gemini 3.8 Flash-Lite TTS (grátis) → Edge TTS (grátis, não oficial) → Kokoro (local, voz pt-BR) → silêncio | US$0 |
 
-- **`GEMINI_TIER`**: a mesma chave do Gemini serve a camada grátis e a paga; quem decide é o projeto no AI Studio (com ou sem faturamento). Se você ativar o faturamento, ponha `GEMINI_TIER=paid` para o FinOps cobrar certo. Nesse caso o roteador passa a preferir GLM/Groq, que continuam grátis.
+- **`GEMINI_TIER`**: a mesma chave do Gemini serve a camada grátis e a paga; quem decide é o projeto no AI Studio (com ou sem faturamento). Se você ativar o faturamento, ponha `GEMINI_TIER=paid` para o FinOps cobrar certo. O escritor continua no Gemini Flash-Lite (agora cobrado, centavos por mês nesse volume).
 - **`STUDIO_FREE_ONLY=1`**: nunca chama nada pago. A apresentadora cai no ken-burns com voz grátis.
 - **Imagem e vídeo do Gemini não têm camada grátis.** Num projeto sem faturamento o Google responde 429 com "limit: 0 ... Free Tier"; o roteador entende isso, pula o modelo até o reset do dia e segue para o próximo candidato.
 - Para trocar ou reordenar provedores, edite só `config/providers.yaml`. `uv run studio check-config` mostra cada rota, quem está disponível e por quê.
@@ -74,11 +80,11 @@ Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo 
 | Canal | Formato | Voz | Vídeo | Estimativa por vídeo* | Se as cotas grátis acabarem |
 |---|---|---|---|---|---|
 | `apresentadora` | Apresentadora de IA falando para a câmera | nativa do Gemini Omni | Omni 720p no corte da apresentadora, ken-burns nos outros | ~US$0,84 (R$4,62) | ~US$1,00 |
-| `maos_macro` | Sem rosto: mãos e produto em close, texto grande, ASMR | sem voz | ken-burns | **US$0** | ~US$0,15 |
-| `curiosidade` | Narração "por que...?" com b-roll | TTS grátis | ken-burns | **US$0** | ~US$0,16 |
-| `lista_3_achados` | Lista rápida com "3 achados", cortes de 1,5 a 2 s | TTS grátis | ken-burns | **US$0** | ~US$0,21 |
+| `maos_macro` | Sem rosto: mãos e produto em close, texto grande, ASMR | sem voz | ken-burns | **~US$0,0003** (só a revisão do Claude) | ~US$0,15 |
+| `curiosidade` | Narração "por que...?" com b-roll | TTS grátis | ken-burns | **~US$0,0003** | ~US$0,16 |
+| `lista_3_achados` | Lista rápida com "3 achados", cortes de 1,5 a 2 s | TTS grátis | ken-burns | **~US$0,0003** | ~US$0,21 |
 
-\*Pre-flight com refação de 50% dos cortes. US$0 supõe fotos suas em `assets/stills/` ou o FLUX grátis da Cloudflare; sem nenhum dos dois, as imagens saem pelo Nano Banana 2 Lite (~US$0,15 a US$0,20 por vídeo). A apresentadora em 360p custaria ~US$0,28. Rode `uv run studio produce --dry-run` para ver os números com as suas chaves. Para usar só 3 canais, ponha `enabled: false` em um deles.
+\*Pre-flight com refação de 50% dos cortes. Com `STUDIO_FREE_ONLY=1` a revisão cai na Groq grátis e o custo vira US$0 exato. Os valores supõem fotos suas em `assets/stills/` ou o FLUX grátis da Cloudflare; sem nenhum dos dois, as imagens saem pelo Nano Banana 2 Lite (~US$0,15 a US$0,20 por vídeo). A apresentadora em 360p custaria ~US$0,28. Rode `uv run studio produce --dry-run` para ver os números com as suas chaves. Para usar só 3 canais, ponha `enabled: false` em um deles.
 
 ## Início rápido no Mac (5 minutos)
 
@@ -179,12 +185,31 @@ As colunas das exportações do TikTok Studio mudam e vêm em português ou ingl
 - **Afiliado do TikTok Shop é por conta:** cada conta precisa de **1.000 seguidores**, ter 18 anos ou mais e verificação com CPF e documento ([Creator Eligibility Policy, 01/07/2026](https://seller-br.tiktok.com/university/essay?knowledge_id=1396756526679824)). A política também cita contas "associadas" (mesmo login, por exemplo) que tiveram a permissão revogada. Abaixo de 2.000 seguidores a conta fica num piloto de 30 dias, com até 10 vídeos com produto por dia. Segundo guias de setembro de 2026, um mesmo documento verifica até 5 contas de criador. Confirme isso na tela de verificação.
 - As políticas mudam. Confira as páginas acima antes de abrir as contas (consultadas em 29/11/2026).
 
+## Validador (Gemini Decision 1)
+
+O `validador` não gera texto: manda o roteiro para `POST https://generativelanguage.googleapis.com/v1beta/decisions` (modelo `gemini-decision-1`) com perguntas tipadas, e a resposta vem com probabilidades calibradas. As perguntas ficam em `config/agents.yaml` (`validador.questions`) e você pode editar, criar ou mudar o limite de cada uma:
+
+| Pergunta | Tipo | Quando | Passa se |
+|---|---|---|---|
+| `claims_true` | sim/não | roteiro e final | ≥ 0,7 |
+| `no_fake_testimonial` | sim/não | roteiro e final | ≥ 0,7 |
+| `no_fake_scarcity` | sim/não | roteiro e final | ≥ 0,7 |
+| `ai_label_present` | sim/não | final | ≥ 0,7 |
+| `product_shown` | sim/não | roteiro e final | ≥ 0,7 |
+| `hook_in_first_3s` | nota (4 níveis) | roteiro e final | nota normalizada ≥ 0,6 |
+| `portuguese_natural` | escolha (natural / formal / traduzido / outro idioma) | roteiro e final | prob. de "natural" ≥ 0,6 |
+
+- **Depois do roteiro:** se alguma checagem ficar abaixo do limite, a Lina refaz uma vez com o motivo (`max_rework: 1`). Se continuar reprovado, o vídeo fica `needs_fix`.
+- **Antes da aprovação final:** `studio approve <id> --gate final` roda o validador de novo, com a legenda final e o selo de IA. Reprovou: o vídeo volta para `needs_fix` e nada é exportado. `--force` aprova mesmo assim (fica registrado).
+- **FinOps:** cada chamada entra no ledger como `kind=decision`, agente `validador`, com tokens de entrada, 0 de saída, `billing=free` e o custo sombra (US$0,10 por 1M tokens de entrada no pago).
+
 ## Cuidados com as camadas grátis
 
 - **Camada grátis do Gemini usa seus prompts para treinar modelos** ("Content used to improve our products"). Não mande dados de clientes nem segredos. Com faturamento ativo isso não acontece.
 - O Google não publica os limites grátis por modelo; os números em `prices.yaml` (ex.: Flash-Lite 15 req/min e 500 req/dia, Flash 20 req/dia) foram observados por terceiros e estão marcados como não verificados. O roteador usa o 429 real como fonte da verdade.
 - Os limites do Gemini são por **projeto** e o dia vira à meia-noite do Pacífico (5h em Fortaleza).
 - **Edge TTS** é um serviço não oficial da Microsoft: pode parar sem aviso (o roteador cai para o Kokoro).
+- Os limites grátis do **Decision 1** não estão publicados; `prices.yaml` usa 10 req/min e 250 req/dia (conservador, não verificado).
 - **Veo** não está mais disponível no Gemini API (desligado em 22/10/2026); o vídeo do Google agora é o Gemini Omni, só pago.
 - Disponibilidade no Brasil não foi confirmada explicitamente para Groq, Z.ai e Cloudflare Workers AI.
 
@@ -214,7 +239,7 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 51 testes: roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+uv run pytest -q          # 92 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
                           # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```

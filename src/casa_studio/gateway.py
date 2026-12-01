@@ -67,6 +67,7 @@ class Gateway:
 
             self.responder = mock_responder
         self.messages: list[str] = []
+        self.decision_responder = None  # tests: callable(questions) -> answers (Decisions API format)
         self.last: dict = {}          # last candidate used (key, family, billing) - pipeline uses it for cross review
         if not settings.mock and responder is None:
             install_litellm_callback(self)
@@ -247,6 +248,7 @@ class Gateway:
                     exclude_families: set[str] | None = None):
         """Generic routed call. run_fn(cand) -> (result, usage_dict). Returns result."""
         errors = []
+        budget_error: BudgetExceeded | None = None
         for cand, skip in self.candidates(route, exclude_families, est_tokens, units):
             if skip:
                 errors.append(f"{cand['key']}: {skip}")
@@ -260,8 +262,11 @@ class Gateway:
             try:
                 self.check(est, channel, agent)
             except BudgetExceeded as e:
+                # paid candidate over the cap: log the block and still try the remaining (free) candidates
                 self.record(**base, status="blocked", cost_usd=0.0, note=str(e)[:300])
-                raise
+                budget_error = e
+                errors.append(f"{cand['key']}: bloqueado pelo orcamento")
+                continue
             try:
                 result, usage = run_fn(cand)
             except RateLimited as e:
@@ -273,7 +278,7 @@ class Gateway:
             except Unavailable as e:
                 errors.append(f"{cand['key']}: {e}")
                 continue
-            if kind == "llm":
+            if kind in ("llm", "decision"):
                 paid_cost = self.llm_price(cand, usage.get("tokens_in", 0), usage.get("tokens_out", 0))
             else:
                 paid_cost = usage.get("units", units) * self.unit_price(cand)
@@ -286,6 +291,8 @@ class Gateway:
                         note=usage.get("note"))
             self.last = {"key": cand["key"], "family": cand.get("family"), "billing": billing, "candidate": cand}
             return result
+        if budget_error is not None:
+            raise budget_error
         raise NoProvider(f"nenhum provedor disponivel na rota '{route}': " + "; ".join(errors))
 
     # ================================================================== LLM
@@ -329,7 +336,8 @@ class Gateway:
                 text = self.responder(agent, system, user)
                 return text, {"tokens_in": est_in, "tokens_out": max(1, len(text) // 4),
                               "status": "downgraded" if downgraded else "ok"}
-            text, tin, tout = self._litellm(cand["model"], system, user, max_tokens)
+            mt = max(max_tokens, int(cand.get("min_output_tokens", 0)))
+            text, tin, tout = self._litellm(cand["model"], system, user, mt)
             return text, {"tokens_in": tin, "tokens_out": tout, "status": "downgraded" if downgraded else "ok"}
 
         text = self._route_call("llm", route, agent=agent, channel=channel, video_id=video_id, tier=tier,
@@ -361,9 +369,15 @@ class Gateway:
                                       metadata={"studio_gateway": True}, num_retries=0, **kwargs)
         except litellm.RateLimitError as e:
             raise RateLimited(str(e)[:300], per_day=is_daily_limit(str(e))) from e
+        except (litellm.ServiceUnavailableError, litellm.InternalServerError, litellm.Timeout,
+                litellm.APIConnectionError) as e:
+            # e.g. 503 "high demand" on gemini-3.8-flash: short cooldown, try the next candidate
+            raise RateLimited(f"{type(e).__name__}: {str(e)[:200]}") from e
         except (litellm.AuthenticationError, litellm.NotFoundError, litellm.PermissionDeniedError) as e:
             raise Unavailable(f"{type(e).__name__}: {str(e)[:160]}") from e
         text = resp.choices[0].message.content or ""
+        if not text.strip() and getattr(resp.choices[0], "finish_reason", "") == "length":
+            raise Unavailable(f"{model}: MAX_TOKENS sem texto (aumente max_tokens/min_output_tokens)")
         usage = getattr(resp, "usage", None)
         tin = int(getattr(usage, "prompt_tokens", 0) or 0)
         tout = int(getattr(usage, "completion_tokens", 0) or 0)

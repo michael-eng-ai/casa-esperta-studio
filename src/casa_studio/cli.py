@@ -137,7 +137,8 @@ def status():
 def approve(video_id: str = typer.Argument(None), gate: str = typer.Option(None, help="frames | final"),
             reject: bool = typer.Option(False, help="Rejeitar em vez de aprovar."),
             note: str = typer.Option("", help="Comentario."),
-            all_pending: bool = typer.Option(False, "--all", help="Aprovar todos os pendentes desse gate.")):
+            all_pending: bool = typer.Option(False, "--all", help="Aprovar todos os pendentes desse gate."),
+            force: bool = typer.Option(False, "--force", help="Aprovar mesmo se o validador (Decision 1) reprovar.")):
     """Aprovacao humana: quadros antes de gerar video (gate frames) e video final (gate final)."""
     s, con, st = _ctx()
     targets = []
@@ -149,7 +150,7 @@ def approve(video_id: str = typer.Argument(None), gate: str = typer.Option(None,
         targets = [(video_id, gate or ("frames" if v["status"] == AWAIT_FRAMES else "final"))]
     for vid, g in targets:
         try:
-            new = st.approve(vid, g, not reject, note)
+            new = st.approve(vid, g, not reject, note, force=force)
             typer.echo(f"{vid}: {g} {'rejeitado' if reject else 'aprovado'} -> {new}")
         except ValueError as e:
             typer.secho(str(e), fg="red")

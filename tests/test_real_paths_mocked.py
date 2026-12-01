@@ -34,8 +34,8 @@ def test_litellm_path_records_real_usage(real, con, monkeypatch):
     out = gw.complete("revisor", "sys", "roteiro", channel="curiosidade", tier="review")
     assert "approve" in out
     row = db.rows(con, "SELECT * FROM ledger")[0]
-    assert row["mock"] == 0 and row["candidate"] == "groq-gpt-oss-120b" and row["billing"] == "free"
-    assert row["tokens_out"] > 0 and row["cost_usd"] == 0
+    assert row["mock"] == 0 and row["candidate"] == "claude-haiku-5-5" and row["billing"] == "paid"
+    assert row["tokens_out"] > 0 and row["cost_usd"] > 0
 
 
 def test_litellm_429_falls_back(real, con, monkeypatch):
@@ -52,8 +52,9 @@ def test_litellm_429_falls_back(real, con, monkeypatch):
     monkeypatch.delenv("ZAI_API_KEY", raising=False)
     gw = Gateway(real, con)
     assert gw.complete("garimpo", "s", "u") == "ok"
-    assert tried == ["gemini/gemini-3.5-flash-lite", "gemini/gemini-3.1-flash-lite", "groq/openai/gpt-oss-120b"]
-    assert db.one(con, "SELECT COUNT(*) FROM cooldowns") == 2
+    assert tried == ["gemini/gemini-3.5-flash-lite", "gemini/gemini-flash-lite-latest", "gemini/gemini-3.1-flash-lite",
+                     "gemini/gemini-2.5-flash-lite", "groq/openai/gpt-oss-120b"]
+    assert db.one(con, "SELECT COUNT(*) FROM cooldowns") == 4
 
 
 def _transport(monkeypatch, handler):

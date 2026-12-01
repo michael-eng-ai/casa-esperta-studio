@@ -30,6 +30,24 @@ llm:
     paid: {in: 0.25, out: 1.50}
     trains_on_free: true
     source: https://ai.google.dev/gemini-api/docs/pricing
+  gemini-flash-lite-latest:
+    model: gemini/gemini-flash-lite-latest   # alias do Google para o Flash-Lite mais novo (testado 200 na camada gratis em 01/12/2026)
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 15, rpd: 500, tpm: 250000, reset: America/Los_Angeles}   # nao verificado (herda do Flash-Lite)
+    paid: {in: 0.30, out: 2.50}            # nao verificado: o alias pode apontar para outro Flash-Lite; usa o preco mais alto
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/models
+  gemini-2.5-flash-lite:
+    model: gemini/gemini-2.5-flash-lite
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"
+    free: {rpm: 15, rpd: 1000, tpm: 250000, reset: America/Los_Angeles}  # nao verificado
+    paid: {in: 0.10, out: 0.40}
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing
   gemini-3.8-flash:
     model: gemini/gemini-3.8-flash
     family: google
@@ -37,6 +55,8 @@ llm:
     billing: "${GEMINI_TIER:-free}"
     free: {rpm: 5, rpd: 20, tpm: 250000, reset: America/Los_Angeles}
     paid: {in: 0.75, out: 3.75}          # ate 31/12/2026; dobra para 1.50/7.50 em 01/01/2027
+    min_output_tokens: 4096              # modelo com raciocinio: com poucos tokens de saida volta MAX_TOKENS vazio
+    # 01/12/2026: 503 "high demand" na camada gratis -> so como ultimo recurso da rota final
     trains_on_free: true
     source: https://ai.google.dev/gemini-api/docs/pricing
   groq-gpt-oss-120b:
@@ -79,6 +99,18 @@ llm:
     billing: paid
     paid: {in: 2.00, out: 10.00}
     source: https://platform.claude.com/docs/en/about-claude/pricing
+
+decision:                                 # Decisions API: nao escreve texto, devolve probabilidades (0 tokens de saida)
+  gemini-decision-1:
+    adapter: gemini_decision
+    model: gemini-decision-1
+    family: google
+    env: [GEMINI_API_KEY]
+    billing: "${GEMINI_TIER:-free}"       # camada gratis: entrada "Free of charge"; pago: US$0,10 por 1M tokens de entrada
+    free: {rpm: 10, rpd: 250, reset: America/Los_Angeles}   # NAO VERIFICADO: limites conservadores; o 429 real manda
+    paid: {in: 0.10, out: 0.0}
+    trains_on_free: true
+    source: https://ai.google.dev/gemini-api/docs/pricing#gemini-decision
 
 image:                                    # unit = 1 imagem
   local-stills:
