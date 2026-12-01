@@ -137,8 +137,9 @@ def test_decisions_429_is_logged_and_raises(settings, con, monkeypatch):
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(429, text="quota")))
     monkeypatch.setattr(validator.httpx, "post", lambda url, **kw: client.post(url, **kw))
     gw = Gateway(settings, con)
-    with pytest.raises(Exception, match="decision"):
-        validator.validate(gw, "script", "x", channel=None, video_id=None)
+    # no ANTHROPIC_API_KEY either: Decision 1 429 + no fallback provider -> fail closed, never a pass
+    verdict = validator.validate(gw, "script", "x", channel=None, video_id=None)
+    assert verdict.ok is False and "decision" in verdict.unavailable and verdict.failed == ["validacao_indisponivel"]
     assert db.one(con, "SELECT status FROM ledger WHERE kind='decision'") == "rate_limited"
 
 
@@ -191,3 +192,86 @@ def test_review_skipped_when_only_the_writers_maker_is_left(settings, studio, co
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE agent='revisor' AND status='skipped' AND cost_usd=0") == 1
     assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE agent='validador' AND status='ok'") >= 1
     assert v["status"] == SCRIPTED
+
+
+# ---------------------------------------------------------------- Claude fallback (Michael 01/12/2026, t46u)
+def _decision_down(questions):
+    from casa_studio.gateway import RateLimited
+    raise RateLimited("gemini-decision-1: 503 high demand", overloaded=True)
+
+
+def test_decision_down_falls_back_to_claude_logged_uncalibrated(settings, studio, con):
+    _one_channel(settings)
+    studio.gw.decision_responder = _decision_down
+    (vid,) = studio.plan(1)
+    studio.write_script(studio.video(vid))
+    v = studio.video(vid)
+    val = db.jload(v["review_json"], {})["validation"][-1]
+    assert val["via"] == "decision_fallback" and val["calibrated"] is False and val["ok"] is True
+    assert "503" in val["decision_error"]
+    row = db.rows(con, "SELECT * FROM ledger WHERE kind='decision_fallback'")[0]
+    assert row["candidate"] == "claude-haiku-5-5" and row["calibrated"] == 0 and row["tokens_in"] > 0
+    assert "calibrated=false" in row["note"]
+    # mock writer is Gemini: Claude validating is independent of it
+    assert row["independent"] == 1 and val["independent"] is True
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE kind='decision' AND status='rate_limited'") >= 1
+    assert v["status"] == SCRIPTED
+
+
+def test_claude_fallback_with_claude_writer_is_marked_not_independent(settings, con):
+    gw = Gateway(settings, con)
+    gw.decision_responder = _decision_down
+    verdict = validator.validate(gw, "script", "roteiro", channel="maos_macro", video_id="v1",
+                                 writer_family="anthropic")
+    assert verdict.ok and verdict.via == "decision_fallback" and verdict.independent is False
+    assert db.one(con, "SELECT independent FROM ledger WHERE kind='decision_fallback'") == 0
+
+
+def test_fallback_scores_use_the_same_thresholds(settings, con):
+    gw = Gateway(settings, con)
+    gw.decision_responder = _decision_down
+    qs = settings.agents["validador"]["questions"]
+    good = json.loads(validator.mock_fallback_reply(qs))
+    bad_q = next(k for k, q in qs.items() if q["type"] == "noul" and not q.get("bad_if_yes"))
+    good[bad_q] = {"p": 0.4}
+    gw.decision_fallback_responder = lambda q: "```json\n" + json.dumps({k: good[k] for k in q}) + "\n```"
+    verdict = validator.validate(gw, "script", "roteiro", channel="maos_macro", video_id="v1")
+    assert not verdict.ok and verdict.failed == [bad_q] and verdict.checks[bad_q]["value"] == 0.4
+
+
+def test_both_validators_down_is_never_a_pass(settings, studio, con):
+    _one_channel(settings)
+    studio.gw.decision_responder = _decision_down
+    studio.gw.decision_fallback_responder = lambda q: "desculpe, nao posso"   # not JSON
+    (vid,) = studio.plan(1)
+    studio.write_script(studio.video(vid))
+    v = studio.video(vid)
+    val = db.jload(v["review_json"], {})["validation"]
+    assert len(val) == 1 and val[0]["ok"] is False and val[0]["unavailable"]   # no pointless rewrite
+    assert v["status"] == NEEDS_FIX
+    assert db.one(con, "SELECT COUNT(*) FROM ledger WHERE kind='decision_fallback' AND status='failed'") == 1
+
+
+def test_decision_missing_answers_is_a_parse_error_not_a_pass(settings, con, monkeypatch):
+    settings.mock = False
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def post(url, **kw):
+        return httpx.Response(200, json={"answers": {}, "usage": {"total_input_tokens": 50}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(validator.httpx, "post", post)
+    gw = Gateway(settings, con)
+    replies = []
+
+    def fake_litellm(model, system, user, mt):
+        replies.append(model)
+        return validator.mock_fallback_reply(settings.agents["validador"]["questions"]), 400, 120
+
+    monkeypatch.setattr(gw, "_litellm", fake_litellm)
+    verdict = validator.validate(gw, "script", "roteiro", channel="maos_macro", video_id="v1")
+    assert replies == ["anthropic/claude-haiku-5-5"] and verdict.via == "decision_fallback"
+    assert db.one(con, "SELECT status FROM ledger WHERE kind='decision'") == "failed"
+    row = db.rows(con, "SELECT * FROM ledger WHERE kind='decision_fallback'")[0]
+    assert row["tokens_in"] == 400 and row["tokens_out"] == 120 and row["cost_usd"] > 0

@@ -225,31 +225,38 @@ class Studio:
                       f"REVISAO: {json.dumps(review, ensure_ascii=False)}\nREGRAS_VIOLADAS: {issues}\n"
                       "Entregue a versao final corrigida.")
         final = self.ask_json("lina", prompts.LINA, final_user, channel=v["channel"], video_id=v["id"], tier="final")
+        final_family = self.gw.last.get("family")
         final_issues = check_script(final, self.s.phase)
         # VALIDADOR (Gemini Decision 1): typed checks; below threshold -> automatic rework, then needs_fix
         verdicts = []
         verdict = decide(self.gw, "script", build_input("script", v["channel"], ch, final),
-                         channel=v["channel"], video_id=v["id"])
+                         channel=v["channel"], video_id=v["id"], writer_family=final_family)
         verdicts.append(verdict.as_dict())
         reworks = 0
-        while not verdict.ok and reworks < int(self.s.agents.get("validador", {}).get("max_rework", 1)):
+        while not verdict.ok and not verdict.unavailable and reworks < int(self.s.agents.get("validador", {}).get("max_rework", 1)):
             reworks += 1
             self.say(f"{v['id']}: validador reprovou ({', '.join(verdict.failed)}) -> retrabalho {reworks}")
             final = parse_json(self.gw.complete(
                 "lina", prompts.LINA, user + f"\nROTEIRO_ATUAL:\n{json.dumps(final, ensure_ascii=False)}\n"
                 f"VALIDACAO_REPROVADA: {verdict.feedback()}\nCorrija exatamente esses pontos e entregue o roteiro final.",
                 channel=v["channel"], video_id=v["id"], tier="final"))
+            final_family = self.gw.last.get("family")
             final_issues = check_script(final, self.s.phase)
             verdict = decide(self.gw, "script", build_input("script", v["channel"], ch, final),
-                             channel=v["channel"], video_id=v["id"])
+                             channel=v["channel"], video_id=v["id"], writer_family=final_family)
             verdicts.append(verdict.as_dict())
         problems = final_issues + [f"validador: {k}" for k in verdict.failed]
         status = NEEDS_FIX if problems else SCRIPTED
         self._set(v["id"], script_json=db.jdump(final), status=status,
                   review_json=db.jdump({"reviewer": review, "rule_issues_draft": issues, "rule_issues_final": final_issues,
-                                        "validation": verdicts}),
+                                        "validation": verdicts, "writer_family": final_family}),
                   post_title=final.get("caption", v["title"])[:120])
         self.say(f"{v['id']}: roteiro {'com problemas: ' + '; '.join(problems) if problems else 'ok'}")
+
+    @staticmethod
+    def _writer_family(v: dict) -> str | None:
+        review = db.jload(v.get("review_json"), {}) or {}
+        return review.get("writer_family") or (review.get("reviewer") or {}).get("_writer_family")
 
     def _previous_failures(self, v: dict) -> str:
         if v.get("status") != NEEDS_FIX:
@@ -310,7 +317,7 @@ class Studio:
         script = db.jload(v["script_json"], {})
         verdict = decide(self.gw, "final", build_input("final", v["channel"], ch, script,
                                                        caption_with_disclosure(script, ch["ai_label"])),
-                         channel=v["channel"], video_id=vid)
+                         channel=v["channel"], video_id=vid, writer_family=self._writer_family(v))
         review = db.jload(v["review_json"], {})
         review["preview_validation"] = verdict.as_dict()
         self._set(vid, review_json=db.jdump(review), files_json=db.jdump({"preview": str(out), "shots": progress}))
@@ -370,7 +377,7 @@ class Studio:
             script = db.jload(v["script_json"], {})
             verdict = decide(self.gw, "final", build_input("final", v["channel"], ch, script,
                                                            caption_with_disclosure(script, ch["ai_label"])),
-                             channel=v["channel"], video_id=vid)
+                             channel=v["channel"], video_id=vid, writer_family=self._writer_family(v))
             review = db.jload(v["review_json"], {})
             review.setdefault("validation", []).append(verdict.as_dict())
             self._set(vid, review_json=db.jdump(review))

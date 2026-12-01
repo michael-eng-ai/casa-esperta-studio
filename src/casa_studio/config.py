@@ -142,7 +142,7 @@ def validate(s: Settings) -> list[str]:
             except KeyError as e:
                 errors.append(f"rota {rname}: {e}")
     for name, a in s.agents.items():
-        for key in ("route", "draft_route", "final_route", "review_route"):
+        for key in ("route", "draft_route", "final_route", "review_route", "fallback_route"):
             if a.get(key) and a[key] not in routes:
                 errors.append(f"agente {name}: {key}='{a[key]}' nao existe em providers.yaml")
     for qid, q in (s.agents.get("validador", {}).get("questions") or {}).items():

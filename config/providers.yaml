@@ -23,6 +23,10 @@ routes:
   text_review: [claude-haiku-5-5, gemini-4-hydrogen, gemini-3.8-flash]
   # VALIDADOR: Gemini Decision 1 (nao escreve; responde sim/nao, escolha e nota com probabilidade)
   decision:    [gemini-decision-1]
+  # Se o Decision 1 falhar (timeout/5xx/429/auth/resposta invalida), as MESMAS perguntas vao para o Claude Haiku 5.5
+  # com resposta so em JSON. Probabilidades do Claude nao sao calibradas (ledger: calibrated=0). Roda mesmo que o
+  # escritor tenha sido o Claude (ledger: independent=0): nunca fica sem validacao, e falha nunca conta como aprovado.
+  decision_fallback: [claude-haiku-5-5]
 
   image:       [local-stills, cf-flux-schnell, gemini-3.1-flash-lite-image, gemini-2.5-flash-image]
   video_free:  [ken-burns]

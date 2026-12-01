@@ -65,6 +65,7 @@ Cada tarefa tem uma lista de candidatos em `config/providers.yaml`; o catálogo 
 | `text_final` | igual ao rascunho. Hydrogen e 3.8 Flash raciocinam (recebem no mínimo 4.096 tokens de saída). Em 01/12/2026 os dois davam 503 (alta demanda): o roteador pula na hora e não insiste nesse modelo por 5 min (`cooldown_s_on_503`). Gemini 4 Argon/Neon/Carbon não têm camada grátis e ficam fora | igual |
 | `text_review` (revisor) | **sempre de outro fabricante**: escritor Gemini → revisor **Claude Haiku 5.5**; escritor Claude → revisor **Gemini 4 Hydrogen** → **3.8 Flash**. Se nenhum servir, **a revisão é pulada** (fica no ledger como `skipped`, com o motivo) e o validador Decision 1 roda mesmo assim. Nunca revisa com o mesmo fabricante | ~US$0,0003 por roteiro no Claude; grátis no Gemini |
 | `decision` (validador) | Gemini Decision 1 (`POST /v1beta/decisions`; 0 tokens de saída) | grátis na camada grátis; pago US$0,10 por 1M tokens de entrada |
+| `decision_fallback` | **Claude Haiku 5.5** com as MESMAS perguntas, só se o Decision 1 falhar (timeout, 5xx, 429, auth ou resposta inválida). Resposta só em JSON, mesmos limites. Ledger: `kind=decision_fallback`, `calibrated=0` (as probabilidades do Claude não são calibradas como as do Decision 1) e `independent=0` quando o escritor também foi o Claude. Se os dois falharem, **não conta como aprovado**: o vídeo fica em `needs_fix` | ~US$0,001 por checagem |
 | `image` | suas fotos (`assets/stills/`) → FLUX.1 schnell (Cloudflare, ~57/dia grátis) → Nano Banana 2 Lite (US$0,0336) → Nano Banana (US$0,039) | US$0 com fotos/FLUX |
 | `video_free` | ken-burns (movimento de câmera no ffmpeg) | US$0 |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p (US$0,07/s, com fala nativa) → ken-burns | pago (só a apresentadora) |
@@ -187,6 +188,8 @@ As colunas das exportações do TikTok Studio mudam e vêm em português ou ingl
 
 ## Validador (Gemini Decision 1)
 
+**Nunca fica sem validação.** Se o Decision 1 falhar, as mesmas perguntas vão para o Claude Haiku 5.5 (JSON: `noul` → `{"p"}`, `choice` → `{"choice", "probs"}`, `score` → `{"level", "p"}`), com os mesmos limites. O ledger marca `calibrated=0` e, se o escritor também foi o Claude, `independent=0`. Se o fallback também falhar, o roteiro vai para `needs_fix` (falha nunca vira aprovação).
+
 O `validador` não gera texto: manda o roteiro para `POST https://generativelanguage.googleapis.com/v1beta/decisions` (modelo `gemini-decision-1`) com perguntas tipadas, e a resposta vem com probabilidades calibradas. As perguntas ficam em `config/agents.yaml` (`validador.questions`) e você pode editar, criar ou mudar o limite de cada uma:
 
 | Pergunta | Tipo | Quando | Passa se |
@@ -239,7 +242,7 @@ ci/              workflow do GitHub Actions (mova para .github/workflows/ para a
 ## Testes
 
 ```bash
-uv run pytest -q          # 103 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
+uv run pytest -q          # 108 testes (inclui o validador Decision 1 e retomada de video interrompido): roteamento (429, cota gratis, revisor de outro fabricante), tetos, alertas, cache,
                           # regras, metricas, FinOps, Gemini/Cloudflare/LiteLLM com rede simulada, canal a US$0 de ponta a ponta
 uv run ruff check src tests
 ```

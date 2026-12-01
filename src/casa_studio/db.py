@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS ledger (
   price_source TEXT, note TEXT,
   billing TEXT,                    -- free | paid | local
   candidate TEXT, route TEXT,      -- catalog key (config/prices.yaml) and route (config/providers.yaml)
-  shadow_usd REAL DEFAULT 0        -- what the call WOULD cost at the paid price (savings of free tiers)
+  shadow_usd REAL DEFAULT 0,       -- what the call WOULD cost at the paid price (savings of free tiers)
+  calibrated INTEGER,              -- validator calls: 1 = Decision 1 (calibrated), 0 = Claude fallback
+  independent INTEGER              -- validator calls: 0 = same manufacturer as the writer
 );
 CREATE TABLE IF NOT EXISTS cooldowns (candidate TEXT PRIMARY KEY, until_ts TEXT, reason TEXT);
 CREATE INDEX IF NOT EXISTS ix_ledger_day ON ledger(day);
@@ -72,7 +74,8 @@ def connect(path: Path) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(ledger)")}
-    for col, typ in [("billing", "TEXT"), ("candidate", "TEXT"), ("route", "TEXT"), ("shadow_usd", "REAL DEFAULT 0")]:
+    for col, typ in [("billing", "TEXT"), ("candidate", "TEXT"), ("route", "TEXT"), ("shadow_usd", "REAL DEFAULT 0"),
+                     ("calibrated", "INTEGER"), ("independent", "INTEGER")]:
         if col not in cols:  # migrate databases created by v0.1
             con.execute(f"ALTER TABLE ledger ADD COLUMN {col} {typ}")
     con.commit()

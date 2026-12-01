@@ -74,6 +74,7 @@ class Gateway:
             self.responder = mock_responder
         self.messages: list[str] = []
         self.decision_responder = None  # tests: callable(questions) -> answers (Decisions API format)
+        self.decision_fallback_responder = None  # tests: callable(questions) -> Claude-style JSON reply
         self.last: dict = {}          # last candidate used (key, family, billing) - pipeline uses it for cross review
         if not settings.mock and responder is None:
             install_litellm_callback(self)
@@ -287,14 +288,14 @@ class Gateway:
                 errors.append(f"{cand['key']}: 429 ({str(e)[:160]})")
                 continue
             except Unavailable as e:
-                if e.usage and kind in ("llm", "decision"):  # the provider billed it even though it is unusable
+                if e.usage and kind in ("llm", "decision", "decision_fallback"):  # the provider billed it even though it is unusable
                     paid = self.llm_price(cand, e.usage.get("tokens_in", 0), e.usage.get("tokens_out", 0))
                     self.record(**base, status="failed", tokens_in=e.usage.get("tokens_in", 0),
                                 tokens_out=e.usage.get("tokens_out", 0), cost_usd=paid if billing == "paid" else 0.0,
                                 shadow_usd=paid, price_source="prices.yaml", note=str(e)[:300])
                 errors.append(f"{cand['key']}: {e}")
                 continue
-            if kind in ("llm", "decision"):
+            if kind in ("llm", "decision", "decision_fallback"):
                 paid_cost = self.llm_price(cand, usage.get("tokens_in", 0), usage.get("tokens_out", 0))
             else:
                 paid_cost = usage.get("units", units) * self.unit_price(cand)
@@ -304,7 +305,8 @@ class Gateway:
             self.record(**base, status=usage.get("status", "ok"), tokens_in=usage.get("tokens_in", 0),
                         tokens_out=usage.get("tokens_out", 0), units=usage.get("units", units), cost_usd=cost,
                         shadow_usd=paid_cost, price_source=("mock:" if self.s.mock else "") + "prices.yaml",
-                        note=usage.get("note"))
+                        note=usage.get("note"),
+                        **{k: usage[k] for k in ("calibrated", "independent") if k in usage})
             self.last = {"key": cand["key"], "family": cand.get("family"), "billing": billing, "candidate": cand}
             return result
         if budget_error is not None:

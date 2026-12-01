@@ -33,6 +33,7 @@ Rule: within each provider the **newest model comes first**; older versions are 
 | `text_final` | same. A 503 (high demand) skips the model immediately and cools it for 5 min; Gemini 4 Argon/Neon/Carbon have no free tier and are excluded |
 | `text_review` | Always a different vendor: Gemini writer → Claude Haiku 5.5; Claude writer → Gemini 4 Hydrogen → 3.8 Flash. If none is available the review is skipped (ledger status `skipped` with the reason) and Decision 1 still runs |
 | `decision` | Gemini Decision 1 (free tier; paid $0.10 per 1M input tokens, 0 output tokens) |
+| `decision_fallback` | Claude Haiku 5.5 with the SAME questions, only when Decision 1 fails (timeout/5xx/429/auth/parse). JSON-only, same thresholds; ledger `kind=decision_fallback`, `calibrated=0`, `independent=0` if the writer was Claude too. If both fail it is never a pass: the video goes to `needs_fix` |
 | `image` | your photos (`assets/stills/`) → Cloudflare FLUX.1 schnell (~57 free/day) → Nano Banana 2 Lite ($0.0336) → Nano Banana ($0.039) |
 | `video_free` | ken-burns (ffmpeg camera motion, $0) |
 | `video_presenter` | Gemini Omni 1.2 Flash 720p ($0.07/s, native speech) → ken-burns |
@@ -115,6 +116,6 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-There are 92 tests (including the Decision 1 validator): routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
+There are 108 tests (including the Decision 1 validator): routing (429 fallback, free quotas, cross-vendor reviewer), caps, a $0 channel run end to end with real ffmpeg, and Gemini/Cloudflare/LiteLLM with the network mocked. CI lives in `ci/`; move it to `.github/workflows/` to enable it.
 
 MIT License.

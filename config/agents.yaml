@@ -39,6 +39,7 @@ agents:
     title: "Validador (Gemini Decision 1)"
     description: "Nao escreve texto. Checa o roteiro com perguntas noul/choice/score e manda refazer se ficar abaixo do limite."
     route: decision
+    fallback_route: decision_fallback   # Decision 1 falhou -> Claude Haiku 5.5, mesmas perguntas, JSON (nao calibrado)
     threshold: 0.7            # valor minimo (0 a 1) de cada checagem; pode sobrescrever por pergunta
     max_rework: 1             # quantas vezes a Lina refaz sozinha antes de marcar needs_fix
     budget: {daily_usd: 0.10, monthly_usd: 1.0}
