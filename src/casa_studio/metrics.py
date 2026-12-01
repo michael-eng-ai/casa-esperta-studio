@@ -130,6 +130,15 @@ def _match_video(con: sqlite3.Connection, channel: str, title: str, video_id: st
     return None
 
 
+def ratio(raw: str | float | None) -> float:
+    """Rate as a 0-1 fraction. The percent sign decides: without it, "0,8%" and the fraction 0.8 are
+    the same number, and a video 0.8% of viewers finished would be stored as an 80% completion."""
+    value = _num(raw)
+    if "%" in str(raw or ""):
+        return value / 100
+    return value / 100 if value > 1 else value
+
+
 def ingest_metrics(con: sqlite3.Connection, path: Path, channel: str) -> dict:
     rows = _read(path)
     if not rows:
@@ -143,8 +152,8 @@ def ingest_metrics(con: sqlite3.Connection, path: Path, channel: str) -> dict:
         title = (g.get("post_title") or "").strip()
         vid = _match_video(con, channel, title, (g.get("video_id") or "").strip() or None)
         matched += bool(vid)
-        comp = _num(g.get("completion_rate"))
-        ret = _num(g.get("retention_2s"))
+        comp = ratio(g.get("completion_rate"))
+        ret = ratio(g.get("retention_2s"))
         con.execute(
             "INSERT OR REPLACE INTO metrics(channel,video_id,post_title,posted_date,views,likes,comments,shares,saves,"
             "new_followers,profile_visits,avg_watch_s,completion_rate,retention_2s,imported_ts,source_file)"
@@ -152,7 +161,7 @@ def ingest_metrics(con: sqlite3.Connection, path: Path, channel: str) -> dict:
             (channel, vid, title, (g.get("posted_date") or "").strip(), int(_num(g.get("views"))),
              int(_num(g.get("likes"))), int(_num(g.get("comments"))), int(_num(g.get("shares"))),
              int(_num(g.get("saves"))), int(_num(g.get("new_followers"))), int(_num(g.get("profile_visits"))),
-             _num(g.get("avg_watch_s")), comp / 100 if comp > 1 else comp, ret / 100 if ret > 1 else ret,
+             _num(g.get("avg_watch_s")), comp, ret,
              db.now().isoformat(timespec="seconds"), path.name))
     con.commit()
     return {"rows": len(rows), "matched": matched, "columns": m}
